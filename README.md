@@ -79,7 +79,7 @@ long-range dedup that runs in front of a backend compressor. It was written
 for PArc as a clean-room MIT replacement for FreeArc's REP, with its own
 stream format (`spec/orep-format.md`, version 4, frozen on 2026-11-21).
 
-- **Status: orep-v0.0.11 (pre-release, 2026-11-25).** PArc uses it as its
+- **Status: orep-v0.0.12 (pre-release, 2026-12-02).** PArc uses it as its
   long-range stage. The stream format 4 is frozen and pinned by
   `tests/fixtures/orep4/`.
 - **API:** a zlib-style Pascal unit (`OrepEnc*`/`OrepDec*`, in/out buffers,
@@ -98,7 +98,7 @@ stream format (`spec/orep-format.md`, version 4, frozen on 2026-11-21).
 - **Platforms:** Linux x86_64, x86 and ARM64; Windows x64 and x86 (tested on
   Windows 10); macOS ARM64.
 - **Docs:** `docs/orep.md` (design, in Spanish), the release notes
-  `docs/release-orep-0.0.1.md` … `docs/release-orep-0.0.9.md`, and the wiki
+  `docs/release-orep-0.0.1.md` … `docs/release-orep-0.0.12.md`, and the wiki
   page *OREP*.
 
 ## OSREP priority

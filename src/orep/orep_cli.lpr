@@ -19,25 +19,40 @@ uses {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, orep;
 const
   BufSize = 1 shl 20;
 
+{ The help text, to F. }
+procedure WriteHelp(var F: Text);
+begin
+  WriteLn(F, 'OREP ', OREP_VERSION_STR,
+    ' - streaming long-range dedup for a backend compressor (MIT)');
+  WriteLn(F, 'usage: orep [options] <in> <out>     encode');
+  WriteLn(F, '       orep -d [options] <in> <out>  decode   ("-" = stdin/stdout)');
+  WriteLn(F, 'options:');
+  WriteLn(F, '  -w<size>   window (max distance), default 512m; k/m/g suffixes');
+  WriteLn(F, '  -l<n>      shortest match, >= 16, default 64 (32 for text)');
+  WriteLn(F, '  -b<size>   block size, a power of two 64k..64m, default 4m');
+  WriteLn(F, '  -a<n>      keep literals aligned to n (at most -l); default 0 = per block (1 text, 4 binary)');
+  WriteLn(F, '  -s<n>      anchor density 1..64, default 4 (higher: more short matches, slower)');
+  WriteLn(F, '  -D<size>   leave matches nearer than this to the backend, default 0');
+  WriteLn(F, '  -c<n>      candidates per anchor 1..4, default 4 (1: fastest)');
+  WriteLn(F, '  -r<n>      leave matches over a run of one byte shorter than n to the backend, default 0');
+  WriteLn(F, '  -t<n>      encoder threads, default 1 (the output is the same with any n)');
+  WriteLn(F, '  -y<us>     with -t: how long an idle thread spins before it sleeps, default 2000');
+  WriteLn(F, '  -M<size>   decode: refuse streams that need more memory');
+  WriteLn(F, '  -q         quiet');
+  WriteLn(F, '  -h, --help this help;  --version  the version');
+end;
+
+{ Asked for (-h, -?, --help): the help on stdout, exit code 0. }
+procedure Help;
+begin
+  WriteHelp(Output);
+  Halt(0);
+end;
+
+{ A bad command line: the help on stderr, exit code 2. }
 procedure Usage;
 begin
-  WriteLn(StdErr, 'OREP ', OREP_VERSION_STR,
-    ' - streaming long-range dedup for a backend compressor (MIT)');
-  WriteLn(StdErr, 'usage: orep [options] <in> <out>     encode');
-  WriteLn(StdErr, '       orep -d [options] <in> <out>  decode   ("-" = stdin/stdout)');
-  WriteLn(StdErr, 'options:');
-  WriteLn(StdErr, '  -w<size>   window (max distance), default 512m; k/m/g suffixes');
-  WriteLn(StdErr, '  -l<n>      shortest match, >= 16, default 64 (32 for text)');
-  WriteLn(StdErr, '  -b<size>   block size, a power of two 64k..64m, default 4m');
-  WriteLn(StdErr, '  -a<n>      keep literals aligned to n (at most -l); default 0 = per block (1 text, 4 binary)');
-  WriteLn(StdErr, '  -s<n>      anchor density 1..64, default 4 (higher: more short matches, slower)');
-  WriteLn(StdErr, '  -D<size>   leave matches nearer than this to the backend, default 0');
-  WriteLn(StdErr, '  -c<n>      candidates per anchor 1..4, default 4 (1: fastest)');
-  WriteLn(StdErr, '  -r<n>      leave matches over a run of one byte shorter than n to the backend, default 0');
-  WriteLn(StdErr, '  -t<n>      encoder threads, default 1 (the output is the same with any n)');
-  WriteLn(StdErr, '  -y<us>     with -t: how long an idle thread spins before it sleeps, default 2000');
-  WriteLn(StdErr, '  -M<size>   decode: refuse streams that need more memory');
-  WriteLn(StdErr, '  -q         quiet');
+  WriteHelp(StdErr);
   Halt(2);
 end;
 
@@ -102,6 +117,12 @@ begin
   for I := 1 to ParamCount do
   begin
     A := ParamStr(I);
+    if (A = '-h') or (A = '-?') or (A = '--help') then Help;
+    if A = '--version' then
+    begin
+      WriteLn('OREP ', OREP_VERSION_STR);
+      Halt(0);
+    end;
     if (Length(A) > 1) and (A[1] = '-') then
     begin
       case A[2] of
@@ -118,7 +139,6 @@ begin
         't': if ParseSize(Copy(A, 3, 99), V) and (V <= 256) then P.Threads := V else Usage;
         'y': if ParseSize(Copy(A, 3, 99), V) and (V <= 1000000) then P.SpinUs := V else Usage;
         'M': if ParseSize(Copy(A, 3, 99), V) then MemLimit := V else Usage;
-        'h', '?': Usage;
       else
         Usage;
       end;

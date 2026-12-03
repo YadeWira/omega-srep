@@ -116,6 +116,23 @@ echo "== versions found"
 s=$(wc -c < "$W/v.orp" | tr -d " ")
 [ "$s" -lt 400000 ] || bad "versions.bin: $s bytes, the repeats were not found"
 
+echo "== command line: help, version, errors"
+for h in -h -? --help; do
+  "$NAT" "$h" > "$W/h.out" 2> "$W/h.err"; rc=$?
+  [ $rc -eq 0 ] && grep -q '^usage: orep' "$W/h.out" && [ ! -s "$W/h.err" ] || \
+    bad "$h: exit $rc, help not on stdout alone"
+done
+"$NAT" --version > "$W/h.out" 2> "$W/h.err"; rc=$?
+[ $rc -eq 0 ] && grep -q '^OREP [0-9]' "$W/h.out" || bad "--version: exit $rc"
+for args in "" "-zz a b" "--nope a b" "-l3x a b" "onlyone"; do
+  # shellcheck disable=SC2086
+  "$NAT" $args > "$W/h.out" 2> "$W/h.err"; rc=$?
+  [ $rc -eq 2 ] && [ ! -s "$W/h.out" ] && grep -q '^usage: orep' "$W/h.err" || \
+    bad "bad command line '$args': exit $rc, or the help not on stderr"
+done
+"$NAT" "$W/does-not-exist" "$W/x.orp" 2> "$W/h.err"; rc=$?
+[ $rc -eq 1 ] && grep -q 'cannot open' "$W/h.err" || bad "missing input: exit $rc"
+
 echo "== stdin / stdout"
 "$NAT" -q - - < "$C/mixed.bin" > "$W/s.orp" || bad "stdin encode"
 "$NAT" -q -d - - < "$W/s.orp" > "$W/s.dec" || bad "stdout decode"

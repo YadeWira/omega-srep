@@ -1,6 +1,6 @@
 # OREP: dedup de largo alcance en streaming (reemplazo de REP)
 
-**Estado: 0.0.11, pre-release (2026-11-25).** Formato `spec/orep-format.md`,
+**Estado: 0.0.12, pre-release (2026-12-02).** Formato `spec/orep-format.md`,
 versión 4, **congelado el 2026-11-21**: no cambia más, y todo decoder
 posterior lee los streams de la versión 4 sin flags. Los fija
 `tests/fixtures/orep4/`.
@@ -138,6 +138,16 @@ solapadas, varios chunks, ventana del tamaño del chunk, alineación 1 y 4,
 `-r`, y uno hecho a mano con todos los varints más largos de lo necesario).
 `tests/orep.sh` los decodifica con los dos builds y con el oráculo; su
 sha256 no puede cambiar.
+
+## 0.0.12: la ayuda pedida va a stdout (2026-12-02)
+
+Solo cambia el CLI. `orep -h`, `-?` y `--help` escribían la ayuda en
+stderr y terminaban con código 2, como un error de uso (lo encontró
+Testillo, el tester de CLI del servidor, al revisarlo a mano). Ahora la ayuda
+pedida va a stdout con código 0; `--version` es nuevo (`OREP 0.0.12`,
+código 0). Una línea de comandos mala sigue igual: la ayuda en stderr y
+código 2. Antes, cualquier `-h...` (por ejemplo `-hx`) contaba como ayuda;
+ahora solo las formas exactas. `tests/orep.sh` lo comprueba.
 
 ## 0.0.11: CLI sin stderr (issue #2, 2026-11-25)
 
