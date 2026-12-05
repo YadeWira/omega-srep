@@ -102,6 +102,13 @@ begin
   Result := Code = 0;
 end;
 
+{ A[From] is a digit: -t8, -b8mb, -l64, ...  Anything else after the letter
+  (-temp=, -lzma) is an unknown option, not a bad number. }
+function NumberAfter(const A: string; From: Integer): Boolean;
+begin
+  Result := (Length(A) >= From) and (A[From] >= '0') and (A[From] <= '9');
+end;
+
 function ParseSize(const S: string; out V: QWord): Boolean;
 var
   T: string;
@@ -159,6 +166,40 @@ function DefaultArchiveName(const InputName: string): string;
 begin
   Result := InputName + '.osr';
 end;
+
+{ True when A and B name the same existing file (also through a link or a
+  hard link): writing the output would destroy the input. }
+function SameExistingFile(const A, B: string): Boolean;
+{$ifdef windows}
+  function Ident(const Name: string; out Info: BY_HANDLE_FILE_INFORMATION): Boolean;
+  var
+    H: THandle;
+    W: UnicodeString;
+  begin
+    W := UTF8Decode(Name);
+    H := CreateFileW(PWideChar(W), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
+      FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+    if H = INVALID_HANDLE_VALUE then
+      Exit(False);
+    Result := GetFileInformationByHandle(H, Info);
+    CloseHandle(H);
+  end;
+var
+  IA, IB: BY_HANDLE_FILE_INFORMATION;
+begin
+  Result := Ident(A, IA) and Ident(B, IB) and
+    (IA.dwVolumeSerialNumber = IB.dwVolumeSerialNumber) and
+    (IA.nFileIndexHigh = IB.nFileIndexHigh) and
+    (IA.nFileIndexLow = IB.nFileIndexLow);
+end;
+{$else}
+var
+  SA, SB: Stat;
+begin
+  Result := (fpStat(A, SA) = 0) and (fpStat(B, SB) = 0) and
+    (SA.st_dev = SB.st_dev) and (SA.st_ino = SB.st_ino);
+end;
+{$endif}
 
 function StdHandle(N: Integer): THandle;
 begin
@@ -231,6 +272,7 @@ begin
   Say('  input -  stdin, output -  stdout');
   Say('  --temp=DIR  stdin over 32 MiB goes to a temporary file in DIR');
   Say('              (default the system''s); it is deleted on exit');
+  Say('  --align=, --seed= and --temp= may also be written with one dash');
 end;
 
 { All of stdin in a seekable stream: in memory up to StdinMemLimit, else in
@@ -338,6 +380,9 @@ begin
     OutName := '-'
   else
     OutName := DefaultOutputName(PosArgs[0]);
+  if (PosArgs[0] <> '-') and (OutName <> '-') and
+     SameExistingFile(PosArgs[0], OutName) then
+    CmdError('the output is the archive itself: ' + OutName);
 
   Reader := OpenArchiveReader(PosArgs[0], StdinStream);
   try
@@ -442,6 +487,9 @@ begin
     OutName := '-'
   else
     OutName := DefaultArchiveName(PosArgs[0]);
+  if (PosArgs[0] <> '-') and (OutName <> '-') and
+     SameExistingFile(PosArgs[0], OutName) then
+    CmdError('the output is the input file itself: ' + OutName);
 
   if DupMode then
   begin
@@ -496,6 +544,10 @@ begin
   for I := 0 to High(Args) do
   begin
     A := Args[I];
+    { srep's spelling: the long options with one dash too }
+    if (Copy(A, 1, 6) = '-temp=') or (Copy(A, 1, 7) = '-align=') or
+       (Copy(A, 1, 6) = '-seed=') then
+      A := '-' + A;
     if A = '--version' then
     begin
       Say(OsrepVersionText);
@@ -527,6 +579,8 @@ begin
     else if (A = '-m0') or (A = '-m1') or (A = '-m2') or (A = '-m3') or
             (A = '-m4') or (A = '-m5') or (A = '-m6') then
     begin
+      if MethodGiven then
+        CmdError('only one method (-m0..-m6) can be given');
       if Mode <> '' then
         CmdError('only one mode can be selected');
       Mode := 'encode';
@@ -536,7 +590,7 @@ begin
         DupMode := True;
       EncOptionsUsed := True;
     end
-    else if Copy(A, 1, 2) = '-t' then
+    else if (Copy(A, 1, 2) = '-t') and NumberAfter(A, 3) then
     begin
       if not ParseNumber(Copy(A, 3, MaxInt), N) then
         CmdError('invalid -t thread count: ' + A);
@@ -558,14 +612,14 @@ begin
       EncOptions.MemLimit := N;
       EncOptionsUsed := True;
     end
-    else if Copy(A, 1, 2) = '-b' then
+    else if (Copy(A, 1, 2) = '-b') and NumberAfter(A, 3) then
     begin
       if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) then
         CmdError('invalid -b block size: ' + A);
       EncOptions.BlockSize := N;
       EncOptionsUsed := True;
     end
-    else if Copy(A, 1, 2) = '-l' then
+    else if (Copy(A, 1, 2) = '-l') and NumberAfter(A, 3) then
     begin
       if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) then
         CmdError('invalid -l minimum match: ' + A);
@@ -574,14 +628,14 @@ begin
       EncOptions.MinMatch := LongWord(N);
       EncOptionsUsed := True;
     end
-    else if Copy(A, 1, 2) = '-c' then
+    else if (Copy(A, 1, 2) = '-c') and NumberAfter(A, 3) then
     begin
       if not ParseNumber(Copy(A, 3, MaxInt), N) or (N = 0) then
         CmdError('invalid -c stride: ' + A);
       EncOptions.Stride := LongWord(N);
       EncOptionsUsed := True;
     end
-    else if Copy(A, 1, 2) = '-a' then
+    else if (Copy(A, 1, 2) = '-a') and NumberAfter(A, 3) then
     begin
       Rest := Copy(A, 3, MaxInt);
       P := Pos('/', Rest);

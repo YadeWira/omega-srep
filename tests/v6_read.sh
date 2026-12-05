@@ -40,7 +40,7 @@ BIN="$BUILD/osrep"
 [ -x "$BIN" ] || fail "binary was not produced"
 
 echo "== version =="
-[ "$("$BIN" --version)" = "OSREP 0.0.19 (2026-11-27)" ] || fail "--version text"
+[ "$("$BIN" --version)" = "OSREP 0.0.20 (2026-12-04)" ] || fail "--version text"
 
 echo "== fixtures: -d round-trip =="
 if ! bash "$ROOT/tests/golden/inputs.sh" "$IN" >"$TMP/inputs.log" 2>&1; then
@@ -182,5 +182,53 @@ set +e
 rc=$?
 set -e
 [ "$rc" -eq 2 ] || fail "missing -d argument rc=$rc (expected 2)"
+
+echo "== the output is the input: refused, the input left as it was =="
+S="$TMP/same"
+mkdir -p "$S"
+cp "$IN/tiny.bin" "$S/z.bin"
+ln "$S/z.bin" "$S/hard.bin"
+ln -s z.bin "$S/sym.bin"
+want=$(cksum < "$IN/tiny.bin")
+for m in -m6 -m0 -m3 -m1 -m2 -dup; do
+  for out in "$S/z.bin" "$S/./z.bin" "$S/hard.bin" "$S/sym.bin"; do
+    set +e
+    "$BIN" $m "$S/z.bin" "$out" >/dev/null 2>"$S/err"
+    rc=$?
+    set -e
+    [ "$rc" -eq 2 ] && grep -q 'the output is the input file itself' "$S/err" || \
+      fail "$m z.bin -> $out: rc=$rc $(cat "$S/err")"
+    [ "$(cksum < "$S/z.bin")" = "$want" ] || fail "$m z.bin -> $out: input changed"
+    [ -e "$S/sym.bin" ] && [ -e "$S/hard.bin" ] || fail "$m -> $out: a name was deleted"
+  done
+done
+"$BIN" -m3 "$S/z.bin" "$S/a.osr"
+cp "$S/a.osr" "$S/a.ref"
+set +e
+"$BIN" -d "$S/a.osr" "$S/a.osr" >/dev/null 2>"$S/err"
+rc=$?
+set -e
+[ "$rc" -eq 2 ] && grep -q 'the output is the archive itself' "$S/err" || fail "-d a.osr a.osr: rc=$rc"
+cmp -s "$S/a.osr" "$S/a.ref" || fail "-d a.osr a.osr: archive changed"
+
+echo "== one-dash long options (srep's spelling), messages =="
+"$BIN" -m6 --align=4 --seed=0x1234 --temp="$S" - - < "$IN/tiny.bin" > "$S/two.osr"
+"$BIN" -m6 -align=4 -seed=0x1234 -temp="$S" - - < "$IN/tiny.bin" > "$S/one.osr"
+cmp -s "$S/one.osr" "$S/two.osr" || fail "-align=/-seed=/-temp= differ from --align=/--seed=/--temp="
+cli_err() { # cli_err <expected message> <args...>
+  msg=$1; shift
+  set +e
+  "$BIN" "$@" >/dev/null 2>"$S/err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] && grep -qF -e "$msg" "$S/err" || fail "$*: rc=$rc, $(head -1 "$S/err")"
+}
+cli_err 'unknown option: -temp' -tempx "$S/z.bin" "$S/o.osr"
+cli_err 'unknown option: -lzma' -lzma "$S/z.bin" "$S/o.osr"
+cli_err 'invalid -t thread count: -t4x' -t4x "$S/z.bin" "$S/o.osr"
+cli_err 'only one method (-m0..-m6) can be given' -m3 -m6 "$S/z.bin" "$S/o.osr"
+cli_err 'only one mode can be selected' -d -m6 "$S/z.bin" "$S/o.osr"
+cli_err '--temp: not a directory' -temp="$S/nope" "$S/z.bin" "$S/o.osr"
+[ ! -e "$S/o.osr" ] || fail "a refused command line left o.osr"
 
 echo "v6_read: PASS"

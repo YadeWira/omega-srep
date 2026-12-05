@@ -21,7 +21,7 @@ it is licensed MIT, and its own formats are **v6** and **v7**: blocks with CRC-3
 VHASH-128 digest, a footer that chains the block CRCs, and a CLI for
 preprocessing, decompression, verification and inspection.
 
-- **Status: 0.0.19 checkpoint (pre-release).** The v6 reader and writer are
+- **Status: 0.0.20 checkpoint (pre-release).** The v6 reader and writer are
   implemented in `src/pascal/`: container, CRC-32C, VHASH-128 block digest,
   `-d`, `--verify`, `-i`, `-dup` write/read/restore, `-m0` stored, dedup-only
   `-m1` (fixed-window CDC) and `-m2` (order-1 CDC), a hash-chain match finder
@@ -41,8 +41,12 @@ preprocessing, decompression, verification and inspection.
   fuzzer (`tests/fuzz_v7.sh`).
   Every 0.0.x release is a pre-release; 1.0.0 is the first stable release.
   Implementation notes and the open limitations are in
-  `docs/implementation-notes.md`; the 0.0.19 notes are in
-  `docs/release-0.0.19.md`.
+  `docs/implementation-notes.md`; the 0.0.20 notes are in
+  `docs/release-0.0.20.md`.
+- **Output = input refused (0.0.20):** an output that is the input file
+  (any name for it, links included) is a command-line error; before,
+  `-dup`, `-m1` and `-m2` replaced the input with its archive. `-align=`,
+  `-seed=` and `-temp=` are also accepted with one dash, as in srep.
 - **The command line as a function (0.0.19):** `osrep_run(argc, argv,
   in, out, err)` in `libosrep` (`include/osrep.h`), in the form of
   libsrep's `srep_run`: the CLI's bytes and exit codes, "-" on the given

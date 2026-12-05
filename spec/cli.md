@@ -31,6 +31,18 @@ the system if the process dies (unlinked right after it is created on Unix,
 `FILE_FLAG_DELETE_ON_CLOSE` on Windows). `-dup` keeps its whole input in
 memory either way.
 
+An output that is the input file itself (the same file under any name: a
+`./` prefix, a hard or symbolic link, another case on Windows), or for `-d`
+the archive itself, is a command-line error (2), refused before anything is
+read or written (since 0.0.20; before, `-dup`, `-m1` and `-m2` replaced the
+input with its archive).
+
+`--align=`, `--seed=` and `--temp=` may also be written with one dash
+(`-align=`, `-seed=`, `-temp=`), as in srep (since 0.0.20). One method
+(`-m0`..`-m6`) and one mode (encode, `-d`, `--verify`, `-i`) per command
+line. `-tN`, `-bN`, `-lN`, `-cN` and `-aN` take the number only when a digit
+follows the letter: anything else (`-tempx`) is an unknown option.
+
 ## Format
 
 v6 only (`OSR6`). There is no `--format=v4|v5`; OSREP does not write or read
@@ -136,4 +148,4 @@ When `-d` or an encode fails, the output file it created is deleted (since
 match finder and CRC-32C, `0.0.5` tuned `-m1` to 8 KiB chunks, `0.0.6` added stdin and stored `-m0`, `0.0.7` shipped Windows x86/x64, `0.0.8` fixed Windows stdin/stdout, `0.0.9` added Linux ARM64 and macOS ARM64, `0.0.10` added Linux x86, `0.0.11` added the 32-byte hash for large `-l`,
 `0.0.12` added the `-mem` budget, `0.0.13` the block-wise decoder, `0.0.14` the streaming decoder and the
 temporary-file `-dup` restore, `0.0.15` `-m6` and v7, `0.0.16` the embeddable `-m6`
-API, `0.0.17` `--temp` and stdin over 32 MiB in a temporary file, `0.0.18` a faster `-m6` encoder with `-t` threads, `0.0.19` `osrep_run` (the command line as a library function) and `-dup`/`-m1`/`-m2` to a pipe, and the first stable release is `1.0.0`. Every 0.0.x release is a pre-release.
+API, `0.0.17` `--temp` and stdin over 32 MiB in a temporary file, `0.0.18` a faster `-m6` encoder with `-t` threads, `0.0.19` `osrep_run` (the command line as a library function) and `-dup`/`-m1`/`-m2` to a pipe, `0.0.20` refused an output that is the input and took `-align=`/`-seed=`/`-temp=` with one dash, and the first stable release is `1.0.0`. Every 0.0.x release is a pre-release.
