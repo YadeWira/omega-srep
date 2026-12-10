@@ -40,7 +40,7 @@ BIN="$BUILD/osrep"
 [ -x "$BIN" ] || fail "binary was not produced"
 
 echo "== version =="
-[ "$("$BIN" --version)" = "OSREP 0.0.20 (2026-12-04)" ] || fail "--version text"
+[ "$("$BIN" --version)" = "OSREP 0.0.21 (2026-12-09)" ] || fail "--version text"
 
 echo "== fixtures: -d round-trip =="
 if ! bash "$ROOT/tests/golden/inputs.sh" "$IN" >"$TMP/inputs.log" 2>&1; then
@@ -230,5 +230,40 @@ cli_err 'only one method (-m0..-m6) can be given' -m3 -m6 "$S/z.bin" "$S/o.osr"
 cli_err 'only one mode can be selected' -d -m6 "$S/z.bin" "$S/o.osr"
 cli_err '--temp: not a directory' -temp="$S/nope" "$S/z.bin" "$S/o.osr"
 [ ! -e "$S/o.osr" ] || fail "a refused command line left o.osr"
+
+echo "== srep's method spellings, --recompress =="
+"$BIN" -m3 "$S/z.bin" "$S/m3.osr"
+for a in -m3f -m3o; do
+  "$BIN" $a "$S/z.bin" "$S/alias.osr" || fail "$a"
+  cmp -s "$S/alias.osr" "$S/m3.osr" || fail "$a differs from -m3"
+done
+"$BIN" -m5 "$S/z.bin" "$S/m5.osr"
+"$BIN" -mx "$S/z.bin" "$S/alias.osr" && cmp -s "$S/alias.osr" "$S/m5.osr" || fail "-mx is not -m5"
+cli_err 'unknown option: -m6f' -m6f "$S/z.bin" "$S/o.osr"
+cli_err 'only one method' -m3 -m3f "$S/z.bin" "$S/o.osr"
+for m in -m6 -m3 -dup; do
+  cli_err 'already is an OSREP archive' $m "$S/m3.osr" "$S/o.osr"
+done
+set +e
+"$BIN" -m6 - - < "$S/m3.osr" > "$S/o.osr" 2>"$S/err"; rc=$?
+set -e
+[ "$rc" -eq 2 ] && grep -q 'already is an OSREP archive' "$S/err" || fail "stdin archive: rc=$rc"
+rm -f "$S/o.osr"
+"$BIN" --recompress "$S/m3.osr" "$S/o.osr" || fail "--recompress"
+"$BIN" -d "$S/o.osr" "$S/o.back" && cmp -s "$S/o.back" "$S/m3.osr" || fail "--recompress round trip"
+rm -f "$S/o.osr" "$S/o.back"
+
+echo "== a signal deletes the output being written =="
+python3 -c 'import random; r=random.Random(5); open("'"$S"'/big.bin","wb").write(bytes(r.getrandbits(8) for _ in range(4000000))*30)'
+for sig in INT TERM; do
+  "$BIN" -m3 -t1 "$S/big.bin" "$S/sig.osr" &
+  pid=$!
+  for _ in $(seq 100); do [ -e "$S/sig.osr" ] && break; sleep 0.05; done
+  kill -s $sig $pid
+  set +e; wait $pid; rc=$?; set -e
+  [ ! -e "$S/sig.osr" ] || fail "SIG$sig left sig.osr (status $rc)"
+  [ "$rc" -ge 128 ] || [ "$rc" -eq 0 ] || fail "SIG$sig: status $rc"
+done
+rm -f "$S/big.bin" "$S/sig.osr"
 
 echo "v6_read: PASS"

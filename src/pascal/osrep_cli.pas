@@ -29,6 +29,15 @@ function osrep_run(argc: LongInt; argv: PPChar; in_handle, out_handle,
   err_handle: PtrInt): LongInt; cdecl;
 function osrep_run_version: PChar; cdecl;
 
+{ The `osrep` program (not the library) sets this to learn which output
+  file a run is writing, so that its Ctrl+C / SIGTERM handler can delete a
+  partial one: called with the name and the open handle when the file is
+  created, and with '' when the run no longer needs it removed. }
+type
+  TOsrepOutputHook = procedure(const Name: string; H: THandle);
+var
+  OsrepOutputHook: TOsrepOutputHook = nil;
+
 const
   OsrepVersionText = 'OSREP ' + OsrepProductVersion + ' (' +
     OsrepProductDate + ')';
@@ -64,6 +73,7 @@ type
     DupMode: Boolean;
     MethodGiven: Boolean;
     TempDir: string;
+    Recompress: Boolean;
     procedure WriteTo(H: THandle; const S: string);
     procedure Say(const S: string);
     procedure CmdError(const Msg: string);
@@ -73,6 +83,8 @@ type
       out StdinStream: TStream): TArchiveReader;
     function CreateOutputStream(const Name: string): TStream;
     procedure DropOutput(const Name: string; var S: TStream);
+    procedure KeepOutput(var S: TStream);
+    procedure RefuseArchive;
     procedure RunDecode;
     procedure RunVerify;
     procedure RunInfo;
@@ -201,6 +213,65 @@ begin
 end;
 {$endif}
 
+type
+  { what a file looked like: a change between two snapshots means the file
+    was written to while it was being read }
+  TFileSnap = record
+    Ok: Boolean;
+    Size: Int64;
+    MTime, MTimeNs: Int64;
+  end;
+
+function SnapFile(const Name: string): TFileSnap;
+{$ifdef windows}
+var
+  D: WIN32_FILE_ATTRIBUTE_DATA;
+  W: UnicodeString;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  W := UTF8Decode(Name);
+  if not GetFileAttributesExW(PWideChar(W), GetFileExInfoStandard, @D) then
+    Exit;
+  Result.Ok := True;
+  Result.Size := Int64(D.nFileSizeHigh) shl 32 or D.nFileSizeLow;
+  Result.MTime := Int64(D.ftLastWriteTime.dwHighDateTime) shl 32 or
+    D.ftLastWriteTime.dwLowDateTime;
+end;
+{$else}
+var
+  St: Stat;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  if fpStat(Name, St) <> 0 then
+    Exit;
+  Result.Ok := True;
+  Result.Size := St.st_size;
+  Result.MTime := St.st_mtime;
+  {$ifdef linux}
+  Result.MTimeNs := St.st_mtime_nsec;
+  {$endif}
+end;
+{$endif}
+
+function SnapChanged(const A, B: TFileSnap): Boolean;
+begin
+  Result := (A.Ok <> B.Ok) or (A.Size <> B.Size) or (A.MTime <> B.MTime) or
+    (A.MTimeNs <> B.MTimeNs);
+end;
+
+{ the first bytes of an OSREP archive (v6 or v7) }
+function LooksLikeArchive(P: PByte; N: SizeInt): Boolean;
+var
+  M: LongWord;
+begin
+  Result := False;
+  if N < 4 then
+    Exit;
+  M := LongWord(P[0]) or (LongWord(P[1]) shl 8) or (LongWord(P[2]) shl 16) or
+    (LongWord(P[3]) shl 24);
+  Result := (M = OsrepMagicHeader) or (M = OsrepMagicHeaderV7);
+end;
+
 function StdHandle(N: Integer): THandle;
 begin
 {$ifdef windows}
@@ -269,6 +340,8 @@ begin
   Say('  --seed=N deterministic VHASH seed');
   Say('  -hash-   no per-block digest');
   Say('  -dup     deduplicate before encoding');
+  Say('  --recompress  compress a file that already is an OSREP archive');
+  Say('  srep''s -m0f..-m5f, -m0o..-m5o and -mx (= -m5) are accepted');
   Say('  input -  stdin, output -  stdout');
   Say('  --temp=DIR  stdin over 32 MiB goes to a temporary file in DIR');
   Say('              (default the system''s); it is deleted on exit');
@@ -347,7 +420,25 @@ begin
   if Name = '-' then
     Result := THandleStream.Create(OutH)
   else
+  begin
     Result := TFileStream.Create(Name, fmCreate);
+    if Assigned(OsrepOutputHook) then
+      OsrepOutputHook(Name, TFileStream(Result).Handle);
+  end;
+end;
+
+{ after a success: close the output, it stays }
+procedure TOsrepCli.KeepOutput(var S: TStream);
+begin
+  FreeAndNil(S);
+  if Assigned(OsrepOutputHook) then
+    OsrepOutputHook('', THandle(0));
+end;
+
+procedure TOsrepCli.RefuseArchive;
+begin
+  CmdError('the input already is an OSREP archive (--recompress compresses ' +
+    'it anyway)');
 end;
 
 { after a failure: close the output and delete it if it is a file }
@@ -360,6 +451,8 @@ begin
   end;
   if Name <> '-' then
     SysUtils.DeleteFile(Name);
+  if Assigned(OsrepOutputHook) then
+    OsrepOutputHook('', THandle(0));
 end;
 
 procedure TOsrepCli.RunDecode;
@@ -389,7 +482,7 @@ begin
     OutStream := CreateOutputStream(OutName);
     try
       Reader.DecodeToStream(OutStream);
-      FreeAndNil(OutStream);
+      KeepOutput(OutStream);
     except
       DropOutput(OutName, OutStream);
       raise;
@@ -458,6 +551,18 @@ var
   OutName: string;
   Data: TBytes;
   Dedup: TDedupResult;
+  Snap0: TFileSnap;
+  Head: array[0..3] of Byte;
+  HeadN: LongInt;
+
+  { the input file must be as it was when the run began: -m6 reads it twice,
+    and a file written to meanwhile would give an archive of neither }
+  procedure CheckInputUnchanged;
+  begin
+    if (PosArgs[0] <> '-') and SnapChanged(Snap0, SnapFile(PosArgs[0])) then
+      raise EOsrepError.Create(3, 'the input changed while it was being ' +
+        'compressed: ' + PosArgs[0]);
+  end;
 
   procedure ReadAllInput;
   var
@@ -490,10 +595,14 @@ begin
   if (PosArgs[0] <> '-') and (OutName <> '-') and
      SameExistingFile(PosArgs[0], OutName) then
     CmdError('the output is the input file itself: ' + OutName);
+  if PosArgs[0] <> '-' then
+    Snap0 := SnapFile(PosArgs[0]);
 
   if DupMode then
   begin
     ReadAllInput;
+    if not Recompress and LooksLikeArchive(PByte(Data), Length(Data)) then
+      RefuseArchive;
     BuildDedup(Data, DedupChunkerFor(EncOptions.Method), Dedup);
     Data := nil;
     BodyStream := TMemoryStream.Create;
@@ -505,7 +614,8 @@ begin
       OutStream := CreateOutputStream(OutName);
       try
         EncodeToStream(BodyStream, OutStream, EncOptions, Dedup.Meta);
-        FreeAndNil(OutStream);
+        CheckInputUnchanged;
+        KeepOutput(OutStream);
       except
         DropOutput(OutName, OutStream);
         raise;
@@ -521,10 +631,18 @@ begin
   else
     InStream := TFileStream.Create(PosArgs[0], fmOpenRead or fmShareDenyWrite);
   try
+    if not Recompress then
+    begin
+      HeadN := InStream.Read(Head[0], SizeOf(Head));
+      InStream.Position := 0;
+      if LooksLikeArchive(@Head[0], HeadN) then
+        RefuseArchive;
+    end;
     OutStream := CreateOutputStream(OutName);
     try
       EncodeToStream(InStream, OutStream, EncOptions);
-      FreeAndNil(OutStream);
+      CheckInputUnchanged;
+      KeepOutput(OutStream);
     except
       DropOutput(OutName, OutStream);
       raise;
@@ -576,15 +694,23 @@ begin
         CmdError('only one mode can be selected');
       Mode := 'info';
     end
+    else if (A = '--recompress') or (A = '-recompress') then
+      Recompress := True
     else if (A = '-m0') or (A = '-m1') or (A = '-m2') or (A = '-m3') or
-            (A = '-m4') or (A = '-m5') or (A = '-m6') then
+            (A = '-m4') or (A = '-m5') or (A = '-m6') or (A = '-mx') or
+            ((Length(A) = 4) and (A[3] in ['0'..'5']) and (A[4] in ['f', 'o'])) then
     begin
       if MethodGiven then
         CmdError('only one method (-m0..-m6) can be given');
       if Mode <> '' then
         CmdError('only one mode can be selected');
       Mode := 'encode';
-      EncOptions.Method := StrToInt(Copy(A, 3, 1));
+      { srep's spellings: -mx is -m5; the f/o suffix names a srep container,
+        OSREP's v6 archives are one container (Future-LZ) }
+      if A = '-mx' then
+        EncOptions.Method := 5
+      else
+        EncOptions.Method := StrToInt(Copy(A, 3, 1));
       MethodGiven := True;
       if EncOptions.Method in [1, 2] then
         DupMode := True;

@@ -43,6 +43,25 @@ input with its archive).
 line. `-tN`, `-bN`, `-lN`, `-cN` and `-aN` take the number only when a digit
 follows the letter: anything else (`-tempx`) is an unknown option.
 
+srep's method spellings are accepted (since 0.0.21): `-m0f`..`-m5f` and
+`-m0o`..`-m5o` are `-m0`..`-m5` (OSREP's v6 archives have one container,
+Future-LZ, so the suffix changes nothing), and `-mx` is `-m5`.
+
+An input that already is an OSREP archive (v6 or v7, by its first bytes,
+also on stdin) is a command-line error (2); `--recompress` compresses it
+anyway (since 0.0.21).
+
+A file input that changes while it is being compressed (its size or
+modification time differs at the end) is an I/O error (3), and the output is
+deleted: `-m6` reads its input twice, and a file written to meanwhile gave an
+archive of neither version (since 0.0.21).
+
+The `osrep` program (not the library) deletes the output file it is writing
+when it is ended by Ctrl+C, SIGTERM or SIGHUP (Windows: Ctrl+C, Ctrl+Break,
+closing the console), and reopens a closed stdin, stdout or stderr on the
+null device before anything else, so that no file it opens takes that number
+(since 0.0.21).
+
 ## Format
 
 v6 only (`OSR6`). There is no `--format=v4|v5`; OSREP does not write or read
@@ -148,4 +167,4 @@ When `-d` or an encode fails, the output file it created is deleted (since
 match finder and CRC-32C, `0.0.5` tuned `-m1` to 8 KiB chunks, `0.0.6` added stdin and stored `-m0`, `0.0.7` shipped Windows x86/x64, `0.0.8` fixed Windows stdin/stdout, `0.0.9` added Linux ARM64 and macOS ARM64, `0.0.10` added Linux x86, `0.0.11` added the 32-byte hash for large `-l`,
 `0.0.12` added the `-mem` budget, `0.0.13` the block-wise decoder, `0.0.14` the streaming decoder and the
 temporary-file `-dup` restore, `0.0.15` `-m6` and v7, `0.0.16` the embeddable `-m6`
-API, `0.0.17` `--temp` and stdin over 32 MiB in a temporary file, `0.0.18` a faster `-m6` encoder with `-t` threads, `0.0.19` `osrep_run` (the command line as a library function) and `-dup`/`-m1`/`-m2` to a pipe, `0.0.20` refused an output that is the input and took `-align=`/`-seed=`/`-temp=` with one dash, and the first stable release is `1.0.0`. Every 0.0.x release is a pre-release.
+API, `0.0.17` `--temp` and stdin over 32 MiB in a temporary file, `0.0.18` a faster `-m6` encoder with `-t` threads, `0.0.19` `osrep_run` (the command line as a library function) and `-dup`/`-m1`/`-m2` to a pipe, `0.0.20` refused an output that is the input and took `-align=`/`-seed=`/`-temp=` with one dash, `0.0.21` refused an input that changes or already is an archive, cleaned up on Ctrl+C and took srep's `-mNf`/`-mNo`/`-mx`, and the first stable release is `1.0.0`. Every 0.0.x release is a pre-release.
