@@ -36,11 +36,36 @@ objs() { # objs <target> <cc> [flags]
     fi
   done
 }
+# Each object also goes flat into obj/ with the target in its name, and the
+# packaged units pick theirs at compile time (below): one -Fo<pkg>/obj for
+# every target.
+flat() { # flat <target>
+  for c in $CSRC; do cp "$D/obj/$1/$c.o" "$D/obj/$c-$1.o"; done
+}
 objs linux-x86_64 gcc -fno-pic
 objs linux-x86 gcc -m32 -fno-pic
 objs linux-arm64 aarch64-linux-gnu-gcc
 objs win64 x86_64-w64-mingw32-gcc
 objs win32 i686-w64-mingw32-gcc
+for t in linux-x86_64 linux-x86 linux-arm64 win64 win32; do flat "$t"; done
+# the packaged units: {$L osrep_X.o} becomes a choice by target, with the
+# plain name for any other target (compile src/c for it)
+for u in $UNITS; do
+  awk '
+    /^\{\$L osrep_[a-z_]+\.o\}$/ {
+      o = substr($0, 5, length($0) - 7)
+      print "{$if defined(CPUX86_64) and defined(LINUX)}{$L " o "-linux-x86_64.o}"
+      print "{$elseif defined(CPUI386) and defined(LINUX)}{$L " o "-linux-x86.o}"
+      print "{$elseif defined(CPUAARCH64) and defined(LINUX)}{$L " o "-linux-arm64.o}"
+      print "{$elseif defined(CPUX86_64) and defined(WINDOWS)}{$L " o "-win64.o}"
+      print "{$elseif defined(CPUI386) and defined(WINDOWS)}{$L " o "-win32.o}"
+      print "{$else}{$L " o ".o}{$endif}"
+      next
+    }
+    { print }
+  ' "$D/src/pascal/$u.pas" > "$D/src/pascal/$u.pas.tmp"
+  mv "$D/src/pascal/$u.pas.tmp" "$D/src/pascal/$u.pas"
+done
 
 cat > "$D/VERSION" <<EOF
 OSREP $VER, embeddable -m6 API (osrep_m6.pas) and command line (osrep_cli.pas), stream format .osr v7 (frozen)
@@ -54,12 +79,14 @@ decodes it, and this unit decodes the CLI's), `OsrepM6Decode` writes the
 original in place into a buffer of its exact size. See the unit's header
 and `TOsrepM6Params`.
 
-Build: put `src/pascal` on the unit path (`-Fu`) and the object directory
-of the target on the object path (`-Fo`, the units link `osrep_lr.o`,
-`osrep_match.o`, `osrep_vhash_nh.o` and `osrep_crc_native.o` with `{$L}`).
-`obj/<target>/` has them for linux-x86_64, linux-x86, linux-arm64, win64
-and win32; for another target compile `src/c/*.c` with
-`-O3 -fno-builtin -fno-stack-protector` (they call nothing from libc).
+Build: put `src/pascal` on the unit path (`-Fu`) and `obj` on the object
+path (`-Fo`), the same for every target: the units pick the objects of the
+target they are compiled for (`osrep_lr-linux-x86_64.o`, ...-win32.o) for
+linux-x86_64, linux-x86, linux-arm64, win64 and win32. For another target
+compile `src/c/*.c` with `-O3 -fno-builtin -fno-stack-protector` (they call
+nothing from libc) and put them, with their plain names (`osrep_lr.o`), on
+the object path. `obj/<target>/` still has each target's objects under
+their plain names, as before.
 With `-dOSREP_NO_NATIVE` the units are all Pascal and need no object: the
 streams are byte for byte the same, slower.
 

@@ -63,6 +63,19 @@ type
     constructor CreateCode(ACode: LongInt);
   end;
 
+  { counts the bytes written through it (the decoder's output, the
+    archive), for -v; reads and seeks go to the stream it wraps }
+  TCountStream = class(TStream)
+  private
+    FInner: TStream;
+  public
+    Count: QWord;
+    constructor Create(AInner: TStream);
+    function Read(var Buffer; ACount: LongInt): LongInt; override;
+    function Write(const Buffer; ACount: LongInt): LongInt; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
   TOsrepCli = class
   private
     InH, OutH, ErrH: THandle;
@@ -74,6 +87,19 @@ type
     MethodGiven: Boolean;
     TempDir: string;
     Recompress: Boolean;
+    { -v: 0 quiet, 1 a summary line at the end, 2 also the progress }
+    Verbose: LongInt;
+    ProgCounter: PQWord;
+    ProgTotal: QWord;
+    ProgStop: PRTLEvent;
+    ProgThread: TThreadID;
+    ProgLive: Boolean;
+    StartTick: QWord;
+    EncDone: QWord;
+    procedure StartProgress(Counter: PQWord; Total: QWord);
+    function StopProgress: Boolean;
+    procedure ProgressLine(Final: Boolean);
+    procedure Summary(InBytes, OutBytes: QWord; Decode: Boolean);
     procedure WriteTo(H: THandle; const S: string);
     procedure Say(const S: string);
     procedure CmdError(const Msg: string);
@@ -98,6 +124,30 @@ constructor ECliExit.CreateCode(ACode: LongInt);
 begin
   inherited Create('');
   ExitCode := ACode;
+end;
+
+constructor TCountStream.Create(AInner: TStream);
+begin
+  inherited Create;
+  FInner := AInner;
+  Count := 0;
+end;
+
+function TCountStream.Read(var Buffer; ACount: LongInt): LongInt;
+begin
+  Result := FInner.Read(Buffer, ACount);
+end;
+
+function TCountStream.Write(const Buffer; ACount: LongInt): LongInt;
+begin
+  Result := FInner.Write(Buffer, ACount);
+  if Result > 0 then
+    Inc(Count, QWord(Result));
+end;
+
+function TCountStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  Result := FInner.Seek(Offset, Origin);
 end;
 
 function ParseNumber(const S: string; out V: QWord): Boolean;
@@ -310,6 +360,108 @@ begin
   WriteTo(OutH, S + LineEnding);
 end;
 
+function ProgressThreadFunc(P: Pointer): PtrInt;
+var
+  Cli: TOsrepCli;
+begin
+  Cli := TOsrepCli(P);
+  { a line every half second until StopProgress }
+  while True do
+  begin
+    RTLEventWaitFor(Cli.ProgStop, 500);
+    if not Cli.ProgLive then
+      Break;
+    Cli.ProgressLine(False);
+  end;
+  Result := 0;
+end;
+
+{ -v2: a progress line (rewritten in place) on the error handle }
+procedure TOsrepCli.ProgressLine(Final: Boolean);
+var
+  Done: QWord;
+  Pct: LongInt;
+  Secs: Double;
+begin
+  Done := ProgCounter^;
+  if Final or (ProgTotal = 0) then
+    Pct := 100
+  else
+  begin
+    Pct := LongInt(Done * 100 div ProgTotal);
+    if Pct > 99 then
+      Pct := 99;
+  end;
+  Secs := (GetTickCount64 - StartTick) / 1000;
+  WriteTo(ErrH, Format(#13'OSREP: %3d %%  %.1f s', [Pct, Secs]));
+end;
+
+procedure TOsrepCli.StartProgress(Counter: PQWord; Total: QWord);
+begin
+  ProgCounter := Counter;
+  ProgTotal := Total;
+  if Verbose < 2 then
+    Exit;
+  ProgStop := RTLEventCreate;
+  ProgLive := True;
+  ProgThread := BeginThread(@ProgressThreadFunc, Pointer(Self));
+  if ProgThread = TThreadID(0) then
+  begin
+    ProgLive := False;
+    RTLEventDestroy(ProgStop);
+    ProgStop := nil;
+  end;
+end;
+
+{ ends the progress thread; True if it was running }
+function TOsrepCli.StopProgress: Boolean;
+begin
+  Result := ProgStop <> nil;
+  if not Result then
+    Exit;
+  ProgLive := False;
+  RTLEventSetEvent(ProgStop);
+  WaitForThreadTerminate(ProgThread, 0);
+  CloseThread(ProgThread);
+  RTLEventDestroy(ProgStop);
+  ProgStop := nil;
+end;
+
+{ -v: one line at the end }
+procedure TOsrepCli.Summary(InBytes, OutBytes: QWord; Decode: Boolean);
+var
+  Secs, Rate, Pct: Double;
+  Base: QWord;
+begin
+  if StopProgress then
+  begin
+    ProgressLine(True);
+    WriteTo(ErrH, LineEnding);
+  end;
+  if Verbose < 1 then
+    Exit;
+  Secs := (GetTickCount64 - StartTick) / 1000;
+  { the speed of the plain side: the input of an encode, the output of a
+    decode }
+  if Decode then
+    Base := OutBytes
+  else
+    Base := InBytes;
+  if Secs > 0 then
+    Rate := Base / 1048576 / Secs
+  else
+    Rate := 0;
+  { the archive's size as a share of the plain data's, both ways }
+  if Decode and (OutBytes > 0) then
+    Pct := InBytes * 100.0 / OutBytes
+  else if (not Decode) and (InBytes > 0) then
+    Pct := OutBytes * 100.0 / InBytes
+  else
+    Pct := 0;
+  WriteTo(ErrH, Format('OSREP: %d -> %d bytes (%.2f %%), %.2f s, %.1f MiB/s',
+    [InBytes, OutBytes, Pct, Secs, Rate]) + LineEnding);
+end;
+
 procedure TOsrepCli.CmdError(const Msg: string);
 begin
   WriteTo(ErrH, 'OSREP: ' + Msg + LineEnding + 'try "osrep --help"' +
@@ -341,6 +493,8 @@ begin
   Say('  -hash-   no per-block digest');
   Say('  -dup     deduplicate before encoding');
   Say('  --recompress  compress a file that already is an OSREP archive');
+  Say('  -v, -v1  a summary line at the end (on stderr); -v2 also the');
+  Say('           progress every half second');
   Say('  srep''s -m0f..-m5f, -m0o..-m5o and -mx (= -m5) are accepted');
   Say('  input -  stdin, output -  stdout');
   Say('  --temp=DIR  stdin over 32 MiB goes to a temporary file in DIR');
@@ -458,6 +612,9 @@ end;
 procedure TOsrepCli.RunDecode;
 var
   Reader: TArchiveReader;
+  Cnt: TCountStream;
+  ArcSize: QWord;
+  Info: TArchiveInfo;
   OutStream: TStream;
   OutName: string;
   StdinStream: TStream;
@@ -481,7 +638,25 @@ begin
   try
     OutStream := CreateOutputStream(OutName);
     try
-      Reader.DecodeToStream(OutStream);
+      Cnt := TCountStream.Create(OutStream);
+      try
+        if Verbose >= 2 then
+        begin
+          Reader.ReadInfo(Info);
+          if (Info.Flags and 1) <> 0 then
+            StartProgress(@Cnt.Count, Info.OutputSize)
+          else
+            StartProgress(@Cnt.Count, Info.OriginalSize);
+        end;
+        Reader.DecodeToStream(Cnt);
+        if StdinStream <> nil then
+          ArcSize := QWord(StdinStream.Size)
+        else
+          ArcSize := QWord(SnapFile(PosArgs[0]).Size);
+        Summary(ArcSize, Cnt.Count, True);
+      finally
+        Cnt.Free;
+      end;
       KeepOutput(OutStream);
     except
       DropOutput(OutName, OutStream);
@@ -554,6 +729,7 @@ var
   Snap0: TFileSnap;
   Head: array[0..3] of Byte;
   HeadN: LongInt;
+  InBytes: QWord;
 
   { the input file must be as it was when the run began: -m6 reads it twice,
     and a file written to meanwhile would give an archive of neither }
@@ -562,6 +738,29 @@ var
     if (PosArgs[0] <> '-') and SnapChanged(Snap0, SnapFile(PosArgs[0])) then
       raise EOsrepError.Create(3, 'the input changed while it was being ' +
         'compressed: ' + PosArgs[0]);
+  end;
+
+  { the encode with -v: the progress counter and the archive's size }
+  procedure Encode(Src, Dst: TStream; const Meta: TBytes);
+  var
+    Cnt: TCountStream;
+    Passes: QWord;
+  begin
+    Passes := 1;
+    if EncOptions.Method = 6 then
+      Passes := 3;
+    EncDone := 0;
+    if Verbose > 0 then
+      EncOptions.Progress := @EncDone;
+    StartProgress(@EncDone, QWord(Src.Size) * Passes);
+    Cnt := TCountStream.Create(Dst);
+    try
+      EncodeToStream(Src, Cnt, EncOptions, Meta);
+      CheckInputUnchanged;
+      Summary(InBytes, Cnt.Count, False);
+    finally
+      Cnt.Free;
+    end;
   end;
 
   procedure ReadAllInput;
@@ -603,6 +802,7 @@ begin
     ReadAllInput;
     if not Recompress and LooksLikeArchive(PByte(Data), Length(Data)) then
       RefuseArchive;
+    InBytes := QWord(Length(Data));
     BuildDedup(Data, DedupChunkerFor(EncOptions.Method), Dedup);
     Data := nil;
     BodyStream := TMemoryStream.Create;
@@ -613,8 +813,7 @@ begin
       BodyStream.Position := 0;
       OutStream := CreateOutputStream(OutName);
       try
-        EncodeToStream(BodyStream, OutStream, EncOptions, Dedup.Meta);
-        CheckInputUnchanged;
+        Encode(BodyStream, OutStream, Dedup.Meta);
         KeepOutput(OutStream);
       except
         DropOutput(OutName, OutStream);
@@ -638,10 +837,10 @@ begin
       if LooksLikeArchive(@Head[0], HeadN) then
         RefuseArchive;
     end;
+    InBytes := QWord(InStream.Size);
     OutStream := CreateOutputStream(OutName);
     try
-      EncodeToStream(InStream, OutStream, EncOptions);
-      CheckInputUnchanged;
+      Encode(InStream, OutStream, nil);
       KeepOutput(OutStream);
     except
       DropOutput(OutName, OutStream);
@@ -696,6 +895,13 @@ begin
     end
     else if (A = '--recompress') or (A = '-recompress') then
       Recompress := True
+    else if (A = '-v') or (A = '-v0') or (A = '-v1') or (A = '-v2') then
+    begin
+      if A = '-v' then
+        Verbose := 1
+      else
+        Verbose := Ord(A[3]) - Ord('0');
+    end
     else if (A = '-m0') or (A = '-m1') or (A = '-m2') or (A = '-m3') or
             (A = '-m4') or (A = '-m5') or (A = '-m6') or (A = '-mx') or
             ((Length(A) = 4) and (A[3] in ['0'..'5']) and (A[4] in ['f', 'o'])) then
@@ -842,16 +1048,23 @@ begin
   Result := 0;
   PosArgs := nil;
   EncOptions := DefaultEncoderOptions;
+  StartTick := GetTickCount64;
   try
-    ParseArgs(Args);
-    if Mode = 'd' then
-      RunDecode
-    else if Mode = 'verify' then
-      RunVerify
-    else if Mode = 'info' then
-      RunInfo
-    else
-      RunEncode;
+    try
+      ParseArgs(Args);
+      if Mode = 'd' then
+        RunDecode
+      else if Mode = 'verify' then
+        RunVerify
+      else if Mode = 'info' then
+        RunInfo
+      else
+        RunEncode;
+    finally
+      { after a failure the progress line ends where it was }
+      if StopProgress then
+        WriteTo(ErrH, LineEnding);
+    end;
   except
     on E: ECliExit do
       Result := E.ExitCode;

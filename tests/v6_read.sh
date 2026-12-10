@@ -266,4 +266,23 @@ for sig in INT TERM; do
 done
 rm -f "$S/big.bin" "$S/sig.osr"
 
+echo "== -v: a summary line on stderr, the same archive =="
+for m in -m3 -m6 -dup; do
+  "$BIN" $m "$S/z.bin" "$S/q.osr" 2>"$S/err" || fail "$m quiet"
+  [ ! -s "$S/err" ] || fail "$m without -v wrote to stderr"
+  "$BIN" -v $m "$S/z.bin" "$S/v.osr" 2>"$S/err" || fail "$m -v"
+  cmp -s "$S/q.osr" "$S/v.osr" || fail "$m -v changed the archive"
+  n=$(stat -c%s "$S/z.bin"); o=$(stat -c%s "$S/v.osr")
+  grep -q "^OSREP: $n -> $o bytes" "$S/err" || fail "$m -v summary: $(cat "$S/err")"
+  "$BIN" -v2 $m "$S/z.bin" "$S/v.osr" 2>"$S/err" || fail "$m -v2"
+  tr '\r' '\n' < "$S/err" | grep -q '^OSREP: 100 %' || fail "$m -v2 progress"
+  "$BIN" -v2 -d "$S/v.osr" "$S/v.back" 2>"$S/err" || fail "$m -v2 -d"
+  cmp -s "$S/v.back" "$S/z.bin" || fail "$m -v2 -d round trip"
+  grep -q "^OSREP: $o -> $n bytes" "$S/err" || fail "$m -d summary"
+  "$BIN" -v -d - - < "$S/v.osr" 2>"$S/err" | cmp -s - "$S/z.bin" || fail "$m -v pipe"
+  grep -q "^OSREP: $o -> $n bytes" "$S/err" || fail "$m -d pipe summary"
+done
+cli_err 'unknown option: -v3' -v3 "$S/z.bin" "$S/o.osr"
+rm -f "$S/q.osr" "$S/v.osr" "$S/v.back"
+
 echo "v6_read: PASS"
