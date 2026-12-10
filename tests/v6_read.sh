@@ -272,7 +272,7 @@ for m in -m3 -m6 -dup; do
   [ ! -s "$S/err" ] || fail "$m without -v wrote to stderr"
   "$BIN" -v $m "$S/z.bin" "$S/v.osr" 2>"$S/err" || fail "$m -v"
   cmp -s "$S/q.osr" "$S/v.osr" || fail "$m -v changed the archive"
-  n=$(stat -c%s "$S/z.bin"); o=$(stat -c%s "$S/v.osr")
+  n=$(wc -c < "$S/z.bin" | tr -d " "); o=$(wc -c < "$S/v.osr" | tr -d " ")
   grep -q "^OSREP: $n -> $o bytes" "$S/err" || fail "$m -v summary: $(cat "$S/err")"
   "$BIN" -v2 $m "$S/z.bin" "$S/v.osr" 2>"$S/err" || fail "$m -v2"
   tr '\r' '\n' < "$S/err" | grep -q '^OSREP: 100 %' || fail "$m -v2 progress"
