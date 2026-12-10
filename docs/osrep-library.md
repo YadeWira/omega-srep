@@ -189,7 +189,7 @@ misma forma que `srep_run`:
 ```c
 int osrep_run(int argc, char **argv, intptr_t in_handle,
               intptr_t out_handle, intptr_t err_handle);
-const char *osrep_version(void);   /* "OSREP 0.0.21" */
+const char *osrep_version(void);   /* "OSREP 0.0.22" */
 ```
 
 - `argv[0]` es el nombre del programa ("osrep") y el resto son los
