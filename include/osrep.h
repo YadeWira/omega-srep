@@ -78,7 +78,7 @@ typedef struct osrep_options {
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 
-/* "OSREP 0.0.22" */
+/* "OSREP 0.0.23" */
 const char *OSREP_CALL osrep_version(void);
 
 /* The last error on this thread; "" after a successful call. */

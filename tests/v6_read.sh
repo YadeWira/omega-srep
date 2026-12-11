@@ -40,7 +40,7 @@ BIN="$BUILD/osrep"
 [ -x "$BIN" ] || fail "binary was not produced"
 
 echo "== version =="
-[ "$("$BIN" --version)" = "OSREP 0.0.22 (2026-12-09)" ] || fail "--version text"
+[ "$("$BIN" --version)" = "OSREP 0.0.23 (2026-12-11)" ] || fail "--version text"
 
 echo "== fixtures: -d round-trip =="
 if ! bash "$ROOT/tests/golden/inputs.sh" "$IN" >"$TMP/inputs.log" 2>&1; then
@@ -284,5 +284,36 @@ for m in -m3 -m6 -dup; do
 done
 cli_err 'unknown option: -v3' -v3 "$S/z.bin" "$S/o.osr"
 rm -f "$S/q.osr" "$S/v.osr" "$S/v.back"
+
+echo "== -M decode limit, srep spellings, no names, -delete (0.0.23) =="
+set +e
+"$BIN" -m6 "$S/z.bin" "$S/m.osr" || fail "-m6"
+"$BIN" -m3 "$S/z.bin" "$S/m3.osr" || fail "-m3"
+for a in m.osr m3.osr; do
+  rm -f "$S/m.out"
+  "$BIN" -d -M1kb "$S/$a" "$S/m.out" 2>"$S/err"; rc=$?
+  [ "$rc" -eq 3 ] && grep -q 'more than the limit' "$S/err" || fail "-M1kb $a: rc=$rc"
+  [ ! -e "$S/m.out" ] || fail "-M1kb $a left its output"
+  "$BIN" -d -M1gb "$S/$a" "$S/m.out" && cmp -s "$S/m.out" "$S/z.bin" || fail "-M1gb $a"
+  "$BIN" -d -mem1kb "$S/$a" "$S/m.out" 2>/dev/null && fail "-mem1kb with -d accepted"
+done
+cli_err '-M is a limit for -d and --verify' -M64 "$S/z.bin" "$S/o.osr"
+"$BIN" -V | grep -q '^OSREP ' || fail "-V"
+"$BIN" --decompress "$S/m.osr" "$S/m.out" && cmp -s "$S/m.out" "$S/z.bin" || fail "--decompress"
+"$BIN" --info "$S/m.osr" >/dev/null || fail "--info"
+"$BIN" -s- -rem:note -ia- -mmap -slp -slp- -pc -pc2 -m3f "$S/z.bin" "$S/s.osr" 2>"$S/err" || fail "ignored srep switches"
+[ ! -s "$S/err" ] && cmp -s "$S/s.osr" "$S/m3.osr" || fail "ignored srep switches changed the run"
+"$BIN" -s "$S/z.bin" "$S/s.osr" 2>"$S/err" && tr '\r' '\n' < "$S/err" | grep -q '^OSREP: 100 %' || fail "-s progress"
+"$BIN" < "$S/z.bin" > "$S/n.osr" || fail "no names, redirected"
+cmp -s "$S/n.osr" "$S/m.osr" || fail "no names: not the -m6 archive"
+"$BIN" -d < "$S/n.osr" > "$S/n.out" && cmp -s "$S/n.out" "$S/z.bin" || fail "-d no names"
+cp "$S/z.bin" "$S/del.bin"
+"$BIN" -delete "$S/del.bin" "$S/del.osr" || fail "-delete encode"
+[ ! -e "$S/del.bin" ] || fail "-delete kept the input"
+"$BIN" -d -delete "$S/del.osr" "$S/del.bin" && cmp -s "$S/del.bin" "$S/z.bin" || fail "-d -delete"
+[ ! -e "$S/del.osr" ] || fail "-d -delete kept the archive"
+cli_err '-delete needs a named input' -delete - "$S/o.osr"
+rm -f "$S"/m.osr "$S"/m3.osr "$S"/m.out "$S"/s.osr "$S"/n.osr "$S"/n.out "$S"/del.bin
+set -e
 
 echo "v6_read: PASS"

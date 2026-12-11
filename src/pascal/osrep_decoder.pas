@@ -37,6 +37,7 @@ type
     FOwnsStream: Boolean;
     FSize: Int64;
     FMaxOutput: QWord;
+    FMemLimit: QWord;
     FHeader: TArchiveHeader;
     FFooter: TArchiveFooter;
     FSeed: TBytes;
@@ -49,6 +50,7 @@ type
     FBlocksStart: Int64;
     FMatchCount: QWord;
     FColStart: array[0..3] of Int64;  { gap, length, distance, table CRC }
+    procedure CheckMem(Need: QWord);
     procedure LoadHeaderFooter;
     procedure LoadMatchTable(TableStart: Int64);
     procedure DecodeV7(OutStream: TStream; out Data: TBytes;
@@ -87,6 +89,11 @@ type
     property Footer: TArchiveFooter read FFooter;
     { 0 = no extra cap; otherwise the final output may not exceed it. }
     property MaxOutput: QWord read FMaxOutput write FMaxOutput;
+    { 0 = no limit; otherwise the decode buffers (v7: the pages kept for
+      later matches and the block; v6: the block or the streaming window)
+      may not need more: a v7 archive is refused before anything is
+      written, a v6 one when its window or block would pass it }
+    property MemLimit: QWord read FMemLimit write FMemLimit;
   end;
 
 implementation
@@ -619,6 +626,55 @@ var
   Crc: LongWord;
   MatchesLeft: Boolean;
   K, Run, LitPos, SrcOff, DstOff, L, Chunk, Off: SizeInt;
+  BlockEnds: array of QWord;
+
+  { the decode below, without the data: the most bytes it holds at once
+    (pages kept for later matches, the block, the page and bucket arrays) }
+  function V7PeakMemory: QWord;
+  var
+    Held: array of Boolean;
+    Live, Peak, BS, BE: QWord;
+    B: SizeInt;
+    X, Fb: SizeInt;
+  begin
+    SetLength(Held, NPages);
+    for X := 0 to NPages - 1 do
+      Held[X] := False;
+    Live := 0;
+    Peak := 0;
+    Fb := 0;
+    BS := 0;
+    for B := 0 to Length(BlockEnds) - 1 do
+    begin
+      BE := BlockEnds[B];
+      if BE > BS then
+        for X := SizeInt(BS shr PageShift) to SizeInt((BE - 1) shr PageShift) do
+          if (PageRel[X] > BE) and not Held[X] then
+          begin
+            Held[X] := True;
+            Inc(Live);
+          end;
+      if Live > Peak then
+        Peak := Live;
+      BS := BE;
+      while (Fb < NBuckets) and (QWord(Fb + 1) * Gran <= BS) do
+      begin
+        X := BucketHead[Fb];
+        while X >= 0 do
+        begin
+          if Held[X] then
+          begin
+            Held[X] := False;
+            Dec(Live);
+          end;
+          X := PageNext[X];
+        end;
+        Inc(Fb);
+      end;
+    end;
+    Result := Peak * PageSize + MaxOrig + QWord(NPages) * 32 +
+      QWord(NBuckets) * 8;
+  end;
 
   procedure FreeAllPages;
   var
@@ -662,6 +718,12 @@ begin
     Inc(P, QWord(GetU32LE(Buf, 4)));
     if QWord(GetU32LE(Buf, 4)) > MaxOrig then
       MaxOrig := QWord(GetU32LE(Buf, 4));
+    if FMemLimit > 0 then
+    begin
+      if I = 1 then
+        SetLength(BlockEnds, FHeader.BlockCount);
+      BlockEnds[I - 1] := P;
+    end;
   end;
   if P <> FHeader.OriginalSize then
     DataError(Format('original size mismatch: header %d, blocks %d',
@@ -726,6 +788,8 @@ begin
       BucketHead[J] := Pg;
     end;
   FreeBucket := 0;
+  if (FMemLimit > 0) and (Target = nil) then
+    CheckMem(V7PeakMemory);
 
   Lit := TV7Column.Create(FStream, 0, 0);
   It := nil;
@@ -1426,6 +1490,7 @@ var
     M: TBlockMatch;
   begin
     N := SizeInt(BH.OrigSize);
+    CheckMem(QWord(N) + QWord(N + 7) div 8 + QWord(Length(Payload)));
     SetLength(OutBytes, N);
     SetLength(Covered, (N + 7) div 8);
     if N > 0 then
@@ -1698,6 +1763,7 @@ begin
       ParseStreamRecords(BH, Payload, BlockStart, Pending);
 
       { Grow the window by exactly this block and produce its bytes. }
+      CheckMem(WinLen + QWord(BH.OrigSize) + QWord(Length(Payload)));
       SetLength(Win, SizeInt(WinLen + QWord(BH.OrigSize)));
 
       Pending.Sort(@CompareMatches);
@@ -1997,6 +2063,13 @@ procedure TArchiveReader.Verify;
 begin
   LoadHeaderFooter;
   VerifyBlocks;
+end;
+
+procedure TArchiveReader.CheckMem(Need: QWord);
+begin
+  if (FMemLimit > 0) and (Need > FMemLimit) then
+    raise EOsrepError.Create(3, Format('decoding needs %d bytes of memory, ' +
+      'more than the limit (-M) of %d', [Need, FMemLimit]));
 end;
 
 procedure TArchiveReader.DecodeToStream(OutStream: TStream);

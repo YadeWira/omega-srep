@@ -2,7 +2,14 @@
 
     orep [options] <in> <out>       encode
     orep -d [options] <in> <out>    decode
-    "-" is stdin / stdout. }
+    orep --verify [-M<size>] <in>   decode and check, writing nothing
+    orep -i <in>                    the stream's header
+    "-" is stdin / stdout.
+
+  Exit codes: 0 success, 1 an error (I/O, memory, a damaged stream), 2 the
+  command line; ended by a signal: the signal's own status (Windows: 130).
+  The output file is deleted after an error and on Ctrl+C, SIGTERM, SIGHUP
+  (Windows: Ctrl+C, Ctrl+Break, closing the console). }
 
 program orep_cli;
 
@@ -13,8 +20,13 @@ program orep_cli;
   WriteLn(StdErr) ended the run with a runtime error after a good encode or
   decode (issue #2).  The data streams raise exceptions either way. }
 {$I-}
+{ fpOpen is marked inline and is not inlined here: no note about it }
+{$WARN 6058 OFF}
 
-uses {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, orep;
+uses
+  {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
+  SysUtils, Classes, orep;
 
 const
   BufSize = 1 shl 20;
@@ -26,6 +38,8 @@ begin
     ' - streaming long-range dedup for a backend compressor (MIT)');
   WriteLn(F, 'usage: orep [options] <in> <out>     encode');
   WriteLn(F, '       orep -d [options] <in> <out>  decode   ("-" = stdin/stdout)');
+  WriteLn(F, '       orep --verify [-M<size>] <in> decode and check, writing nothing');
+  WriteLn(F, '       orep -i <in>                  show the stream''s settings');
   WriteLn(F, 'options:');
   WriteLn(F, '  -w<size>   window (max distance), default 512m; k/m/g suffixes');
   WriteLn(F, '  -l<n>      shortest match, >= 16, default 64 (32 for text)');
@@ -35,10 +49,12 @@ begin
   WriteLn(F, '  -D<size>   leave matches nearer than this to the backend, default 0');
   WriteLn(F, '  -c<n>      candidates per anchor 1..4, default 4 (1: fastest)');
   WriteLn(F, '  -r<n>      leave matches over a run of one byte shorter than n to the backend, default 0');
-  WriteLn(F, '  -t<n>      encoder threads, default 1 (the output is the same with any n)');
+  WriteLn(F, '  -t<n>      encoder threads, default 2 (1 on one CPU); the output is the same with any n');
   WriteLn(F, '  -y<us>     with -t: how long an idle thread spins before it sleeps, default 2000');
   WriteLn(F, '  -M<size>   decode: refuse streams that need more memory');
-  WriteLn(F, '  -q         quiet');
+  WriteLn(F, '  --recompress  encode an input that already is an OREP stream');
+  WriteLn(F, '  -v, -v1    a summary line at the end (the default); -v2 also the progress;');
+  WriteLn(F, '  -q, -v0    quiet');
   WriteLn(F, '  -h, --help this help;  --version  the version');
 end;
 
@@ -53,6 +69,13 @@ end;
 procedure Usage;
 begin
   WriteHelp(StdErr);
+  Halt(2);
+end;
+
+{ A command line that parses but cannot run: the reason, exit code 2. }
+procedure CmdError(const Msg: string);
+begin
+  WriteLn(StdErr, 'orep: ', Msg);
   Halt(2);
 end;
 
@@ -77,6 +100,114 @@ begin
   if Result then V := V * M;
 end;
 
+{ ---- the output file, for the signal handlers and the error path ---- }
+
+var
+  { fixed buffers: nothing to allocate in a signal handler }
+  OutPath: array[0..4095] of Char;
+  {$IFDEF WINDOWS}
+  OutHandle: THandle;
+  {$ENDIF}
+  OutSet: LongInt = 0;
+
+procedure TrackOutput(const Name: string; H: THandle);
+begin
+  OutSet := 0;
+  if (Name = '') or (Length(Name) >= High(OutPath)) then Exit;
+  FillChar(OutPath, SizeOf(OutPath), 0);
+  Move(PChar(Name)^, OutPath[0], Length(Name));
+  {$IFDEF WINDOWS}
+  OutHandle := H;
+  {$ENDIF}
+  OutSet := 1;
+end;
+
+{$IFDEF UNIX}
+procedure OnSignal(Sig: cint); cdecl;
+begin
+  if OutSet <> 0 then
+  begin
+    OutSet := 0;
+    fpUnlink(PChar(@OutPath[0]));
+  end;
+  fpSignal(Sig, SignalHandler(SIG_DFL));
+  fpKill(fpGetPid, Sig);
+end;
+
+procedure SetupProcess;
+var
+  Fd: cint;
+  Act: SigActionRec;
+begin
+  { a closed stdin/stdout/stderr: on the null device, so that no file this
+    run opens takes that number }
+  for Fd := 0 to 2 do
+    if (fpFcntl(Fd, F_GETFD) = -1) and (fpGetErrno = ESysEBADF) then
+      fpOpen(PChar('/dev/null'), O_RDWR);
+  FillChar(Act, SizeOf(Act), 0);
+  Act.sa_handler := SigActionHandler(@OnSignal);
+  fpSigAction(SIGINT, @Act, nil);
+  fpSigAction(SIGTERM, @Act, nil);
+  fpSigAction(SIGHUP, @Act, nil);
+end;
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+function OnConsole(CtrlType: DWORD): BOOL; stdcall;
+begin
+  if OutSet <> 0 then
+  begin
+    OutSet := 0;
+    CloseHandle(OutHandle);
+    DeleteFileA(PChar(@OutPath[0]));
+  end;
+  ExitProcess(130);
+  Result := True;
+end;
+
+procedure SetupProcess;
+begin
+  SetConsoleCtrlHandler(@OnConsole, True);
+end;
+{$ENDIF}
+
+{ The same file under two names (links, "./", another case on Windows):
+  False if either does not exist. }
+function SameExistingFile(const A, B: string): Boolean;
+{$IFDEF UNIX}
+var
+  SA, SB: Stat;
+begin
+  Result := (fpStat(A, SA) = 0) and (fpStat(B, SB) = 0) and
+    (SA.st_dev = SB.st_dev) and (SA.st_ino = SB.st_ino);
+end;
+{$ELSE}
+{$IFDEF WINDOWS}
+  function Ident(const Name: string; out Info: BY_HANDLE_FILE_INFORMATION): Boolean;
+  var
+    H: THandle;
+  begin
+    H := CreateFileA(PChar(Name), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
+      FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+    if H = INVALID_HANDLE_VALUE then Exit(False);
+    Result := GetFileInformationByHandle(H, Info);
+    CloseHandle(H);
+  end;
+var
+  IA, IB: BY_HANDLE_FILE_INFORMATION;
+begin
+  Result := Ident(A, IA) and Ident(B, IB) and
+    (IA.dwVolumeSerialNumber = IB.dwVolumeSerialNumber) and
+    (IA.nFileIndexHigh = IB.nFileIndexHigh) and
+    (IA.nFileIndexLow = IB.nFileIndexLow);
+end;
+{$ELSE}
+begin
+  Result := ExpandFileName(A) = ExpandFileName(B);
+end;
+{$ENDIF}
+{$ENDIF}
+
 function OpenIn(const Name: string): TStream;
 begin
   if Name = '-' then Result := THandleStream.Create(StdInputHandle)
@@ -86,19 +217,91 @@ end;
 function OpenOut(const Name: string): TStream;
 begin
   if Name = '-' then Result := THandleStream.Create(StdOutputHandle)
-  else Result := TFileStream.Create(Name, fmCreate);
+  else
+  begin
+    Result := TFileStream.Create(Name, fmCreate);
+    TrackOutput(Name, TFileStream(Result).Handle);
+  end;
 end;
 
-procedure WriteAll(S: TStream; P: PByte; N: SizeUInt);
+{ ---- -i: the stream header ---- }
+
+procedure ShowInfo(const Name: string);
+var
+  Fin: TStream;
+  H: array[0..63] of Byte;
+  N, P, K, Sh: Integer;
+  V: array[0..3] of QWord;
+  Chunk: LongWord;
 begin
-  if N > 0 then S.WriteBuffer(P^, N);
+  try
+    Fin := OpenIn(Name);
+  except
+    on Ex: Exception do
+    begin
+      WriteLn(StdErr, 'orep: cannot open ', Name, ': ', Ex.Message);
+      Halt(1);
+    end;
+  end;
+  N := Fin.Read(H, SizeOf(H));
+  if (N < 6) or (H[0] <> Ord('O')) or (H[1] <> Ord('R')) or
+    (H[2] <> Ord('E')) or (H[3] <> Ord('P')) then
+  begin
+    WriteLn(StdErr, 'orep: ', Name, ': not an OREP stream');
+    Halt(1);
+  end;
+  if H[4] <> OREP_FORMAT then
+  begin
+    WriteLn(StdErr, 'orep: ', Name, ': OREP format ', H[4],
+      ', this orep reads format ', OREP_FORMAT);
+    Halt(1);
+  end;
+  P := 6;
+  for K := 0 to 3 do
+  begin
+    V[K] := 0;
+    Sh := 0;
+    repeat
+      if (P >= N) or (Sh >= 35) then
+      begin
+        WriteLn(StdErr, 'orep: ', Name, ': damaged header');
+        Halt(1);
+      end;
+      V[K] := V[K] or (QWord(H[P] and $7F) shl Sh);
+      Inc(Sh, 7);
+      Inc(P);
+    until H[P - 1] < $80;
+  end;
+  if (P + 4 > N) or (H[5] < 16) or (H[5] > 26) or
+    (OrepCrc32c(0, @H[0], P) <> (LongWord(H[P]) or (LongWord(H[P + 1]) shl 8) or
+     (LongWord(H[P + 2]) shl 16) or (LongWord(H[P + 3]) shl 24))) then
+  begin
+    WriteLn(StdErr, 'orep: ', Name, ': damaged header');
+    Halt(1);
+  end;
+  Chunk := LongWord(1) shl H[5];
+  WriteLn('OREP stream, format ', H[4]);
+  WriteLn('block size     ', Chunk);
+  WriteLn('window         ', V[0]);
+  if V[1] = 0 then
+    WriteLn('literal align  per block')
+  else
+    WriteLn('literal align  ', V[1]);
+  WriteLn('minimum match  ', V[2]);
+  WriteLn('flags          ', V[3]);
+  WriteLn('decode memory  ', OrepDecMemory(V[0], Chunk), ' bytes');
+  if Fin is TFileStream then
+    WriteLn('stream size    ', Fin.Size, ' bytes');
+  Fin.Free;
+  Halt(0);
 end;
 
 var
   P: TOrepParams;
-  Decode, Quiet: Boolean;
-  MemLimit, V: QWord;
-  InName, OutName, A: string;
+  Decode, Verify, Recompress, ThreadsSet: Boolean;
+  Verbose: Integer;
+  MemLimit, V, InSize: QWord;
+  InName, OutName, A, Mode: string;
   I, R: Integer;
   Fin, Fout: TStream;
   InBuf, OutBuf, NextIn, NextOut: PByte;
@@ -106,14 +309,44 @@ var
   E: TOrepEnc;
   D: TOrepDec;
   InTotal, OutTotal: QWord;
-  Eof: Boolean;
-  T0: QWord;
+  Eof, First, ProgShown: Boolean;
+  T0, LastProg: QWord;
   Secs: Double;
 
+{ an error after the output was created: it is deleted, exit code 1 }
+procedure Fail(const Msg: string);
 begin
+  if ProgShown then WriteLn(StdErr);
+  WriteLn(StdErr, 'orep: ', Msg);
+  OutSet := 0;
+  if Fout <> nil then FreeAndNil(Fout);
+  if (OutName <> '') and (OutName <> '-') then SysUtils.DeleteFile(OutName);
+  Halt(1);
+end;
+
+procedure Progress;
+var
+  Pct: Integer;
+begin
+  if InSize > 0 then
+  begin
+    Pct := Integer(InTotal * 100 div InSize);
+    if Pct > 99 then Pct := 99;
+    Write(StdErr, Format(#13'orep: %3d %%  %.1f s',
+      [Pct, (GetTickCount64 - T0) / 1000]));
+  end
+  else
+    Write(StdErr, Format(#13'orep: %d MB  %.1f s',
+      [InTotal shr 20, (GetTickCount64 - T0) / 1000]));
+  ProgShown := True;
+end;
+
+begin
+  SetupProcess;
   OrepParamsDefault(P);
-  Decode := False; Quiet := False; MemLimit := 0;
-  InName := ''; OutName := '';
+  Decode := False; Verify := False; Recompress := False; ThreadsSet := False;
+  Verbose := 1; MemLimit := 0; Mode := '';
+  InName := ''; OutName := ''; Fout := nil; ProgShown := False;
   for I := 1 to ParamCount do
   begin
     A := ParamStr(I);
@@ -123,11 +356,25 @@ begin
       WriteLn('OREP ', OREP_VERSION_STR);
       Halt(0);
     end;
-    if (Length(A) > 1) and (A[1] = '-') then
+    if A = '--recompress' then begin Recompress := True; Continue; end;
+    if A = '--verify' then
+    begin
+      if (Mode <> '') and (Mode <> 'verify') then
+        CmdError('only one of -d, --verify and -i can be given');
+      Mode := 'verify'; Continue;
+    end;
+    if (A = '-v') or (A = '-v1') then begin Verbose := 1; Continue; end;
+    if A = '-v2' then begin Verbose := 2; Continue; end;
+    if (A = '-v0') or (A = '-q') then begin Verbose := 0; Continue; end;
+    if (A = '-d') or (A = '-i') then
+    begin
+      if (Mode <> '') and (Mode <> A) then
+        CmdError('only one of -d, --verify and -i can be given');
+      Mode := A; Continue;
+    end;
+    if (Length(A) > 2) and (A[1] = '-') then
     begin
       case A[2] of
-        'd': Decode := True;
-        'q': Quiet := True;
         'w': if ParseSize(Copy(A, 3, 99), V) then P.Window := V else Usage;
         'l': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.MinLen := V else Usage;
         'b': if ParseSize(Copy(A, 3, 99), V) and (V <= OREP_MAX_CHUNK) then P.Chunk := V else Usage;
@@ -136,18 +383,39 @@ begin
         'D': if ParseSize(Copy(A, 3, 99), V) then P.MinDist := V else Usage;
         'c': if ParseSize(Copy(A, 3, 99), V) and (V >= 1) and (V <= 4) then P.Cands := V else Usage;
         'r': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.RunKeep := V else Usage;
-        't': if ParseSize(Copy(A, 3, 99), V) and (V <= 256) then P.Threads := V else Usage;
+        't': if ParseSize(Copy(A, 3, 99), V) and (V <= 256) then
+             begin P.Threads := V; ThreadsSet := True; end else Usage;
         'y': if ParseSize(Copy(A, 3, 99), V) and (V <= 1000000) then P.SpinUs := V else Usage;
         'M': if ParseSize(Copy(A, 3, 99), V) then MemLimit := V else Usage;
       else
         Usage;
       end;
     end
+    else if (Length(A) > 1) and (A[1] = '-') then
+      Usage
     else if InName = '' then InName := A
     else if OutName = '' then OutName := A
     else Usage;
   end;
-  if (InName = '') or (OutName = '') then Usage;
+  Decode := Mode = '-d';
+  Verify := Mode = 'verify';
+  if Mode = '-i' then
+  begin
+    if (InName = '') or (OutName <> '') then Usage;
+    ShowInfo(InName);
+  end;
+  if Verify then
+  begin
+    if (InName = '') or (OutName <> '') then Usage;
+  end
+  else if (InName = '') or (OutName = '') then Usage;
+  { 2 threads give most of the speed (silesia 2.3 s -> 1.4 s; 4 and 8: 1.3 s) }
+  if not ThreadsSet then
+    if TThread.ProcessorCount >= 2 then P.Threads := 2 else P.Threads := 1;
+
+  if (not Verify) and (InName <> '-') and (OutName <> '-') and
+    SameExistingFile(InName, OutName) then
+    CmdError('the output is the input file itself: ' + OutName);
 
   try
     Fin := OpenIn(InName);
@@ -158,70 +426,102 @@ begin
       Halt(1);
     end;
   end;
-  if (not Decode) and (Fin is TFileStream) then P.SizeHint := Fin.Size;
+  InSize := 0;
+  if Fin is TFileStream then InSize := Fin.Size;
+  if (not Decode) and (not Verify) and (Fin is TFileStream) then
+    P.SizeHint := Fin.Size;
+  InBuf := GetMem(BufSize);
+  OutBuf := GetMem(BufSize);
+  { the first bytes, before anything is created: an encode of an OREP
+    stream is refused without --recompress }
+  AvailIn := 0;
   try
-    Fout := OpenOut(OutName);
+    AvailIn := Fin.Read(InBuf^, BufSize);
   except
     on Ex: Exception do
     begin
-      WriteLn(StdErr, 'orep: cannot create ', OutName, ': ', Ex.Message);
+      WriteLn(StdErr, 'orep: cannot read ', InName, ': ', Ex.Message);
       Halt(1);
     end;
   end;
-  InBuf := GetMem(BufSize);
-  OutBuf := GetMem(BufSize);
+  if (not Decode) and (not Verify) and (not Recompress) and (AvailIn >= 5) and
+    (InBuf[0] = Ord('O')) and (InBuf[1] = Ord('R')) and
+    (InBuf[2] = Ord('E')) and (InBuf[3] = Ord('P')) and (InBuf[4] <= 16) then
+    CmdError('the input already is an OREP stream (--recompress encodes it ' +
+      'anyway): ' + InName);
+  if not Verify then
+    try
+      Fout := OpenOut(OutName);
+    except
+      on Ex: Exception do
+      begin
+        WriteLn(StdErr, 'orep: cannot create ', OutName, ': ', Ex.Message);
+        Halt(1);
+      end;
+    end;
   T0 := GetTickCount64;
-  if Decode then R := OrepDecInit(D, MemLimit)
+  LastProg := T0;
+  if Decode or Verify then R := OrepDecInit(D, MemLimit)
   else R := OrepEncInit(E, P);
-  if R <> OREP_OK then
-  begin
-    WriteLn(StdErr, 'orep: ', OrepErrorText(R));
-    Halt(1);
-  end;
-  InTotal := 0; OutTotal := 0;
-  AvailIn := 0; NextIn := InBuf;
-  Eof := False;
+  if R <> OREP_OK then Fail(OrepErrorText(R));
+  InTotal := AvailIn; OutTotal := 0;
+  NextIn := InBuf;
+  Eof := AvailIn = 0;
+  First := True;
   try
     repeat
-      if (AvailIn = 0) and not Eof then
+      if (AvailIn = 0) and not Eof and not First then
       begin
         AvailIn := Fin.Read(InBuf^, BufSize);
         NextIn := InBuf;
         Inc(InTotal, AvailIn);
         if AvailIn = 0 then Eof := True;
       end;
+      First := False;
       NextOut := OutBuf;
       AvailOut := BufSize;
-      if Decode then
+      if Decode or Verify then
         R := OrepDecRun(D, NextIn, AvailIn, NextOut, AvailOut)
       else if Eof then
         R := OrepEncRun(E, NextIn, AvailIn, NextOut, AvailOut, OREP_FINISH)
       else
         R := OrepEncRun(E, NextIn, AvailIn, NextOut, AvailOut, OREP_RUN);
-      WriteAll(Fout, OutBuf, BufSize - AvailOut);
+      if (Fout <> nil) and (BufSize - AvailOut > 0) then
+        Fout.WriteBuffer(OutBuf^, BufSize - AvailOut);
       Inc(OutTotal, BufSize - AvailOut);
-      if (R = OREP_OK) and Decode and Eof and (AvailIn = 0) and
+      if (R = OREP_OK) and (Decode or Verify) and Eof and (AvailIn = 0) and
         (AvailOut = BufSize) then R := OREP_E_DATA; { truncated }
+      if (Verbose >= 2) and (GetTickCount64 - LastProg >= 500) then
+      begin
+        LastProg := GetTickCount64;
+        Progress;
+      end;
     until R <> OREP_OK;
-    if (R = OREP_END) and Decode and ((AvailIn > 0) or
+    if (R = OREP_END) and (Decode or Verify) and ((AvailIn > 0) or
       (Fin.Read(InBuf^, 1) > 0)) then R := OREP_E_DATA; { trailing bytes }
   except
     on Ex: Exception do
-    begin
-      WriteLn(StdErr, 'orep: ', Ex.Message);
-      Halt(1);
-    end;
+      Fail(Ex.Message);
   end;
-  if Decode then OrepDecEnd(D) else OrepEncEnd(E);
-  Fout.Free;
+  if Decode or Verify then OrepDecEnd(D) else OrepEncEnd(E);
+  if R <> OREP_END then Fail(OrepErrorText(R));
+  try
+    if Fout <> nil then FreeAndNil(Fout);
+  except
+    on Ex: Exception do
+      Fail(Ex.Message);
+  end;
+  OutSet := 0;
   Fin.Free;
-  if R <> OREP_END then
-  begin
-    WriteLn(StdErr, 'orep: ', OrepErrorText(R));
-    Halt(1);
-  end;
   Secs := (GetTickCount64 - T0) / 1000;
-  if not Quiet then
+  if ProgShown then
+    WriteLn(StdErr, Format(#13'orep: 100 %%  %.1f s', [Secs]));
+  if Verify then
+  begin
+    if Verbose >= 1 then
+      WriteLn(StdErr, InName, ': OK, ', OutTotal, ' bytes');
+  end
+  else if Verbose >= 1 then
   begin
     Write(StdErr, InTotal, ' -> ', OutTotal);
     if InTotal > 0 then

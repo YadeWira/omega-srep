@@ -21,7 +21,7 @@ it is licensed MIT, and its own formats are **v6** and **v7**: blocks with CRC-3
 VHASH-128 digest, a footer that chains the block CRCs, and a CLI for
 preprocessing, decompression, verification and inspection.
 
-- **Status: 0.0.22 checkpoint (pre-release).** The v6 reader and writer are
+- **Status: 0.0.23 checkpoint (pre-release).** The v6 reader and writer are
   implemented in `src/pascal/`: container, CRC-32C, VHASH-128 block digest,
   `-d`, `--verify`, `-i`, `-dup` write/read/restore, `-m0` stored, dedup-only
   `-m1` (fixed-window CDC) and `-m2` (order-1 CDC), a hash-chain match finder
@@ -41,8 +41,11 @@ preprocessing, decompression, verification and inspection.
   fuzzer (`tests/fuzz_v7.sh`).
   Every 0.0.x release is a pre-release; 1.0.0 is the first stable release.
   Implementation notes and the open limitations are in
-  `docs/implementation-notes.md`; the 0.0.22 notes are in
-  `docs/release-0.0.22.md`.
+  `docs/implementation-notes.md`; the 0.0.23 notes are in
+  `docs/release-0.0.23.md`.
+- **srep compatibility (0.0.23):** `-d -M<N>` refuses an archive that needs
+  more memory to decode; `osrep < in > out` with no names, `-delete`
+  (checked first), srep's `-V`, `--decompress`, `--info`, `-s-`/`-s`.
 - **Progress (0.0.22):** `-v` prints a summary line at the end (bytes in
   and out, time, speed) and `-v2` also the progress, both on stderr; the
   `osrep-unit` package takes one `-Fo<pkg>/obj` for every target.

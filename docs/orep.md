@@ -139,6 +139,28 @@ solapadas, varios chunks, ventana del tamaño del chunk, alineación 1 y 4,
 `tests/orep.sh` los decodifica con los dos builds y con el oráculo; su
 sha256 no puede cambiar.
 
+## 0.0.13: un CLI más seguro, `-i`, `--verify`, `-v2`, 2 hilos (2026-12-11)
+
+Solo cambia el CLI; el formato 4, la unidad y el núcleo C son los mismos,
+y los streams salen iguales byte a byte.
+
+- **La salida se borra si algo falla**: un stream dañado o truncado, un
+  error de escritura, y también Ctrl+C, SIGTERM y SIGHUP (Windows: Ctrl+C,
+  Ctrl+Break, cerrar la consola). Antes quedaba un archivo a medias.
+- **Salida = entrada**: rechazada con código 2 antes de abrir nada (`./`,
+  enlaces simbólicos y duros; en Windows, por índice de archivo). Antes en
+  Linux fallaba por casualidad, con un mensaje confuso y código 1.
+- **Un stream OREP como entrada** de una codificación es un error (2) sin
+  `--recompress`, también en stdin.
+- Un stdin, stdout o stderr cerrado se reabre en `/dev/null` primero.
+- **`-i`** muestra la cabecera (bloque, ventana, alineación, match mínimo,
+  la memoria para decodificar); **`--verify`** decodifica sin escribir.
+- **`-v2`** muestra el progreso cada medio segundo; `-v`/`-v1` es la línea
+  final de siempre y `-v0` es `-q`.
+- **`-t` por defecto 2** (1 con una sola CPU): silesia 2,3 s → 1,4 s,
+  versions 1,4 s → 0,7 s; con 4 u 8 casi no mejora. La salida es la misma
+  con cualquier `-t`. La unidad (`OrepParamsDefault`) sigue en 1.
+
 ## 0.0.12: la ayuda pedida va a stdout (2026-12-02)
 
 Solo cambia el CLI. `orep -h`, `-?` y `--help` escribían la ayuda en

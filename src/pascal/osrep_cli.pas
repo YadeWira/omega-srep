@@ -76,6 +76,19 @@ type
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
   end;
 
+  { -delete: takes the decoded archive and compares it with the input }
+  TCompareStream = class(TStream)
+  private
+    FRef: TStream;
+    FBuf: TBytes;
+  public
+    Same: Boolean;
+    constructor Create(ARef: TStream);
+    function Read(var Buffer; ACount: LongInt): LongInt; override;
+    function Write(const Buffer; ACount: LongInt): LongInt; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
   TOsrepCli = class
   private
     InH, OutH, ErrH: THandle;
@@ -89,6 +102,12 @@ type
     Recompress: Boolean;
     { -v: 0 quiet, 1 a summary line at the end, 2 also the progress }
     Verbose: LongInt;
+    { -M (or srep's -mem with -d/--verify): the decoder's memory limit }
+    DecMemLimit: QWord;
+    MemArg: QWord;
+    DecMemGiven: Boolean;
+    { -delete: the input is deleted after a checked success }
+    DeleteInput: Boolean;
     ProgCounter: PQWord;
     ProgTotal: QWord;
     ProgStop: PRTLEvent;
@@ -100,6 +119,8 @@ type
     function StopProgress: Boolean;
     procedure ProgressLine(Final: Boolean);
     procedure Summary(InBytes, OutBytes: QWord; Decode: Boolean);
+    procedure DeleteAfterSuccess(const InName, OutName: string;
+      Encoded: Boolean);
     procedure WriteTo(H: THandle; const S: string);
     procedure Say(const S: string);
     procedure CmdError(const Msg: string);
@@ -148,6 +169,40 @@ end;
 function TCountStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
 begin
   Result := FInner.Seek(Offset, Origin);
+end;
+
+constructor TCompareStream.Create(ARef: TStream);
+begin
+  inherited Create;
+  FRef := ARef;
+  Same := True;
+end;
+
+function TCompareStream.Read(var Buffer; ACount: LongInt): LongInt;
+begin
+  Result := 0;
+end;
+
+function TCompareStream.Write(const Buffer; ACount: LongInt): LongInt;
+var
+  Got: LongInt;
+begin
+  Result := ACount;
+  if (not Same) or (ACount <= 0) then
+    Exit;
+  if Length(FBuf) < ACount then
+    SetLength(FBuf, ACount);
+  Got := FRef.Read(FBuf[0], ACount);
+  if (Got <> ACount) or (CompareByte(FBuf[0], Buffer, ACount) <> 0) then
+    Same := False;
+end;
+
+function TCompareStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  if (Offset = 0) and (Origin = soCurrent) then
+    Result := FRef.Position
+  else
+    raise EStreamError.Create('compare stream cannot seek');
 end;
 
 function ParseNumber(const S: string; out V: QWord): Boolean;
@@ -462,6 +517,39 @@ begin
     [InBytes, OutBytes, Pct, Secs, Rate]) + LineEnding);
 end;
 
+{ -delete: after an encode, the archive is decoded and compared with the
+  input first; after -d the archive was already checked (block CRCs and
+  digests). }
+procedure TOsrepCli.DeleteAfterSuccess(const InName, OutName: string;
+  Encoded: Boolean);
+var
+  Reader: TArchiveReader;
+  Ref: TFileStream;
+  Cmp: TCompareStream;
+  B: Byte;
+begin
+  if not DeleteInput then
+    Exit;
+  if Encoded then
+  begin
+    Ref := TFileStream.Create(InName, fmOpenRead or fmShareDenyWrite);
+    Cmp := TCompareStream.Create(Ref);
+    Reader := TArchiveReader.Create(OutName);
+    try
+      Reader.DecodeToStream(Cmp);
+      if (not Cmp.Same) or (Ref.Read(B, 1) <> 0) then
+        raise EOsrepError.Create(3, '-delete: the archive does not decode ' +
+          'to the input; ' + InName + ' was kept');
+    finally
+      Reader.Free;
+      Cmp.Free;
+      Ref.Free;
+    end;
+  end;
+  if not SysUtils.DeleteFile(InName) then
+    raise EOsrepError.Create(3, '-delete: cannot delete ' + InName);
+end;
+
 procedure TOsrepCli.CmdError(const Msg: string);
 begin
   WriteTo(ErrH, 'OSREP: ' + Msg + LineEnding + 'try "osrep --help"' +
@@ -495,11 +583,18 @@ begin
   Say('  --recompress  compress a file that already is an OSREP archive');
   Say('  -v, -v1  a summary line at the end (on stderr); -v2 also the');
   Say('           progress every half second');
-  Say('  srep''s -m0f..-m5f, -m0o..-m5o and -mx (= -m5) are accepted');
-  Say('  input -  stdin, output -  stdout');
+  Say('  -delete  delete the input after success (an encode first decodes');
+  Say('           the archive and compares it with the input)');
+  Say('  input -  stdin, output -  stdout; with no file names and both');
+  Say('           redirected, stdin to stdout (as srep)');
   Say('  --temp=DIR  stdin over 32 MiB goes to a temporary file in DIR');
   Say('              (default the system''s); it is deleted on exit');
-  Say('  --align=, --seed= and --temp= may also be written with one dash');
+  Say('decode options (-d, --verify):');
+  Say('  -MN      refuse an archive that needs more than N MB of memory to');
+  Say('           decode (or use kb/mb/gb; srep''s -memN with -d is the same)');
+  Say('srep''s spellings: -m0f..-m5f, -m0o..-m5o, -mx (= -m5), -V,');
+  Say('  --decompress, --info, -s- (quiet), -s/-s+ (= -v2); -align=, -seed=,');
+  Say('  -temp= with one dash; -rem..., -ia-, -mmap, -slp, -pc are ignored');
 end;
 
 { All of stdin in a seekable stream: in memory up to StdinMemLimit, else in
@@ -567,6 +662,7 @@ begin
   end
   else
     Result := TArchiveReader.Create(Name);
+  Result.MemLimit := DecMemLimit;
 end;
 
 function TOsrepCli.CreateOutputStream(const Name: string): TStream;
@@ -666,6 +762,7 @@ begin
     Reader.Free;
     StdinStream.Free;
   end;
+  DeleteAfterSuccess(PosArgs[0], OutName, False);
 end;
 
 procedure TOsrepCli.RunVerify;
@@ -822,6 +919,7 @@ begin
     finally
       BodyStream.Free;
     end;
+    DeleteAfterSuccess(PosArgs[0], OutName, True);
     Exit;
   end;
 
@@ -849,6 +947,23 @@ begin
   finally
     InStream.Free;
   end;
+  DeleteAfterSuccess(PosArgs[0], OutName, True);
+end;
+
+{ a pipe or a file (not a console, a terminal or a device such as
+  /dev/null or NUL): srep's "no names, both redirected" form needs both }
+function IsPipeOrFile(H: THandle): Boolean;
+{$ifndef windows}
+var
+  St: Stat;
+{$endif}
+begin
+  {$ifdef windows}
+  Result := GetFileType(H) in [FILE_TYPE_DISK, FILE_TYPE_PIPE];
+  {$else}
+  Result := (fpFStat(H, St) = 0) and (fpS_ISFIFO(St.st_mode) or
+    fpS_ISREG(St.st_mode) or fpS_ISSOCK(St.st_mode));
+  {$endif}
 end;
 
 procedure TOsrepCli.ParseArgs(const Args: array of string);
@@ -865,7 +980,7 @@ begin
     if (Copy(A, 1, 6) = '-temp=') or (Copy(A, 1, 7) = '-align=') or
        (Copy(A, 1, 6) = '-seed=') then
       A := '-' + A;
-    if A = '--version' then
+    if (A = '--version') or (A = '-V') then
     begin
       Say(OsrepVersionText);
       raise ECliExit.CreateCode(0);
@@ -875,7 +990,7 @@ begin
       Usage;
       raise ECliExit.CreateCode(0);
     end
-    else if A = '-d' then
+    else if (A = '-d') or (A = '--decompress') then
     begin
       if Mode <> '' then
         CmdError('only one mode can be selected');
@@ -887,7 +1002,7 @@ begin
         CmdError('only one mode can be selected');
       Mode := 'verify';
     end
-    else if A = '-i' then
+    else if (A = '-i') or (A = '--info') then
     begin
       if Mode <> '' then
         CmdError('only one mode can be selected');
@@ -895,6 +1010,36 @@ begin
     end
     else if (A = '--recompress') or (A = '-recompress') then
       Recompress := True
+    { srep's progress switches: -s- none, -s/-s+/-s<X.Y> the progress; a
+      plain -s<N> is srep's stdin size hint, which OSREP does not need }
+    else if A = '-s-' then
+      Verbose := 0
+    else if (A = '-s') or (A = '-s+') or
+            ((Copy(A, 1, 2) = '-s') and NumberAfter(A, 3)) then
+    begin
+      if (A = '-s') or (A = '-s+') or (Pos('.', A) > 0) then
+        Verbose := 2;
+    end
+    { srep's switches that tune its own memory use or timing: accepted and
+      ignored (OSREP has no such knobs), so a srep command line runs }
+    else if (Copy(A, 1, 4) = '-rem') or (A = '-ia-') or (A = '-ia') or
+            (A = '-mmap') or (A = '-slp') or (A = '-slp+') or (A = '-slp-') or
+            ((Copy(A, 1, 3) = '-pc') and
+             ((Length(A) = 3) or NumberAfter(A, 4))) then
+    begin
+    end
+    else if (A = '-delete') or (A = '--delete') then
+      DeleteInput := True
+    else if (Copy(A, 1, 2) = '-M') and NumberAfter(A, 3) then
+    begin
+      if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) then
+        CmdError('invalid -M memory limit: ' + A);
+      { a bare number is megabytes, as -mem }
+      if (A[Length(A)] >= '0') and (A[Length(A)] <= '9') then
+        N := N * 1024 * 1024;
+      DecMemLimit := N;
+      DecMemGiven := True;
+    end
     else if (A = '-v') or (A = '-v0') or (A = '-v1') or (A = '-v2') then
     begin
       if A = '-v' then
@@ -941,8 +1086,9 @@ begin
       { a bare number is megabytes: -mem128 = 128 MB, -mem2gb = 2 GB. }
       if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
         N := N * 1024 * 1024;
-      EncOptions.MemLimit := N;
-      EncOptionsUsed := True;
+      { the encoder's budget; with -d or --verify, as in srep, the
+        decoder's limit (decided after the loop) }
+      MemArg := N;
     end
     else if (Copy(A, 1, 2) = '-b') and NumberAfter(A, 3) then
     begin
@@ -1028,10 +1174,36 @@ begin
     end;
   end;
 
+  if MemArg > 0 then
+    if (Mode = 'd') or (Mode = 'verify') then
+    begin
+      if not DecMemGiven then
+        DecMemLimit := MemArg;
+    end
+    else
+    begin
+      EncOptions.MemLimit := MemArg;
+      EncOptionsUsed := True;
+    end;
+  { as srep: no file names, stdin and stdout both redirected -> "- -" }
+  if (Length(PosArgs) = 0) and ((Mode = '') or (Mode = 'encode') or
+     (Mode = 'd')) and IsPipeOrFile(InH) and IsPipeOrFile(OutH) then
+  begin
+    SetLength(PosArgs, 2);
+    PosArgs[0] := '-';
+    PosArgs[1] := '-';
+  end;
   if (Mode = '') and (Length(PosArgs) > 0) then
     Mode := 'encode';
   if Mode = '' then
     CmdError('no mode selected');
+  if DecMemGiven and (Mode <> 'd') and (Mode <> 'verify') then
+    CmdError('-M is a limit for -d and --verify');
+  if DeleteInput and (Mode <> 'encode') and (Mode <> 'd') then
+    CmdError('-delete goes with an encode or -d');
+  if DeleteInput and ((Length(PosArgs) = 0) or (PosArgs[0] = '-') or
+     ((Length(PosArgs) > 1) and (PosArgs[1] = '-'))) then
+    CmdError('-delete needs a named input and a named output (not -)');
   if (Mode <> 'encode') and EncOptionsUsed then
     CmdError('encoder options require an encode mode (-m0..-m6)');
   { The default method is -m6 (long range, v7); -dup alone, which -m6 does

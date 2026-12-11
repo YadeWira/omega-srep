@@ -133,6 +133,47 @@ done
 "$NAT" "$W/does-not-exist" "$W/x.orp" 2> "$W/h.err"; rc=$?
 [ $rc -eq 1 ] && grep -q 'cannot open' "$W/h.err" || bad "missing input: exit $rc"
 
+echo "== command line: safety, modes (0.0.13)"
+cp "$C/mixed.bin" "$W/z.bin"; cp "$C/mixed.bin" "$W/z0.bin"
+ln -sf z.bin "$W/zs.bin"; ln -f "$W/z.bin" "$W/zh.bin"
+for o in "$W/z.bin" "$W/zs.bin" "$W/zh.bin" "$W/./z.bin"; do
+  "$NAT" -q "$W/z.bin" "$o" 2> "$W/h.err"; rc=$?
+  [ $rc -eq 2 ] && grep -q 'the output is the input' "$W/h.err" || bad "output = input ($o): exit $rc"
+  cmp -s "$W/z.bin" "$W/z0.bin" || bad "output = input ($o) changed the input"
+done
+"$NAT" -q "$W/z.bin" "$W/z.orp" || bad "encode z"
+"$NAT" -q -d "$W/z.orp" "$W/z.orp" 2> "$W/h.err"; rc=$?
+[ $rc -eq 2 ] || bad "-d output = archive: exit $rc"
+rm -f "$W/zz.orp"
+"$NAT" -q "$W/z.orp" "$W/zz.orp" 2> "$W/h.err"; rc=$?
+[ $rc -eq 2 ] && grep -q 'already is an OREP stream' "$W/h.err" && [ ! -e "$W/zz.orp" ] || bad "OREP input: exit $rc"
+"$NAT" -q - - < "$W/z.orp" > /dev/null 2> "$W/h.err"; rc=$?
+[ $rc -eq 2 ] || bad "OREP input on stdin: exit $rc"
+"$NAT" -q --recompress "$W/z.orp" "$W/zz.orp" && "$NAT" -q -d "$W/zz.orp" "$W/zz.dec" &&
+  cmp -s "$W/zz.dec" "$W/z.orp" || bad "--recompress round trip"
+"$NAT" -i "$W/z.orp" > "$W/h.out" || bad "-i: exit $?"
+grep -q '^OREP stream, format 4' "$W/h.out" && grep -q '^decode memory' "$W/h.out" || bad "-i text"
+"$NAT" -i "$W/z.bin" 2> /dev/null && bad "-i accepted a non-OREP file"
+"$NAT" --verify "$W/z.orp" 2> "$W/h.err" && grep -q ': OK, ' "$W/h.err" || bad "--verify"
+head -c 3000 "$W/z.orp" > "$W/zt.orp"
+"$NAT" -q --verify "$W/zt.orp" 2>/dev/null && bad "--verify accepted a truncated stream"
+rm -f "$W/zt.dec"
+"$NAT" -q -d "$W/zt.orp" "$W/zt.dec" 2>/dev/null && bad "-d accepted a truncated stream"
+[ ! -e "$W/zt.dec" ] || bad "a failed -d left its output"
+"$NAT" -d --verify "$W/z.orp" 2>/dev/null; [ $? -eq 2 ] || bad "two modes accepted"
+"$NAT" -v2 "$W/z.bin" "$W/zv.orp" 2> "$W/h.err" && cmp -s "$W/zv.orp" "$W/z.orp" || bad "-v2 encode"
+"$NAT" -q -t1 "$W/z.bin" "$W/z1.orp" && cmp -s "$W/z1.orp" "$W/z.orp" || bad "-t1 != default"
+"$NAT" -q "$W/z.bin" "$W/zq.orp" 2> "$W/h.err" && [ ! -s "$W/h.err" ] || bad "-q wrote to stderr"
+python3 -c 'import random; r=random.Random(5); open("'"$W"'/big.bin","wb").write(bytes(r.getrandbits(8) for _ in range(2000000))*40)'
+for sig in INT TERM; do
+  "$NAT" -q -t1 "$W/big.bin" "$W/sig.orp" &
+  pid=$!
+  for _ in $(seq 100); do [ -s "$W/sig.orp" ] && break; sleep 0.02; done
+  kill -s $sig $pid; wait $pid; rc=$?
+  [ ! -e "$W/sig.orp" ] || bad "SIG$sig left sig.orp (status $rc)"
+done
+rm -f "$W/big.bin" "$W/sig.orp"
+
 echo "== stdin / stdout"
 "$NAT" -q - - < "$C/mixed.bin" > "$W/s.orp" || bad "stdin encode"
 "$NAT" -q -d - - < "$W/s.orp" > "$W/s.dec" || bad "stdout decode"
