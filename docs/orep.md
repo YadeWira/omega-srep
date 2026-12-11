@@ -157,6 +157,8 @@ y los streams salen iguales byte a byte.
   la memoria para decodificar); **`--verify`** decodifica sin escribir.
 - **`-v2`** muestra el progreso cada medio segundo; `-v`/`-v1` es la línea
   final de siempre y `-v0` es `-q`.
+- Una línea de comandos mala dice qué está mal en una primera línea antes
+  de la ayuda (sigue con código 2).
 - **`-t` por defecto 2** (1 con una sola CPU): silesia 2,3 s → 1,4 s,
   versions 1,4 s → 0,7 s; con 4 u 8 casi no mejora. La salida es la misma
   con cualquier `-t`. La unidad (`OrepParamsDefault`) sigue en 1.

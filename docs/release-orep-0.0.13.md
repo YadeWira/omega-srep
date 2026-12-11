@@ -27,6 +27,9 @@
   (`-M` applies).
 - **`-v2`** prints a progress line every half second; `-v`/`-v1` is the
   summary line printed before (the default), `-v0` is `-q`.
+- **A bad command line says what is wrong** in a first line before the help
+  (`orep: unknown option: -zz`, `orep: missing the output name`,
+  `orep: -l needs its value attached, as -l64`); still exit code 2.
 - **`-t` defaults to 2** (1 on a one-CPU machine): two threads give most
   of the speed (silesia 2.3 s → 1.4 s, versions 1.4 s → 0.7 s; 4 and 8
   threads 1.3 s and 0.7 s). The output is the same with any `-t`.

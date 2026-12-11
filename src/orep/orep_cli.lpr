@@ -65,9 +65,10 @@ begin
   Halt(0);
 end;
 
-{ A bad command line: the help on stderr, exit code 2. }
-procedure Usage;
+{ A bad command line: what is wrong, then the help, on stderr; exit 2. }
+procedure Usage(const Why: string);
 begin
+  WriteLn(StdErr, 'orep: ', Why);
   WriteHelp(StdErr);
   Halt(2);
 end;
@@ -375,40 +376,43 @@ begin
     if (Length(A) > 2) and (A[1] = '-') then
     begin
       case A[2] of
-        'w': if ParseSize(Copy(A, 3, 99), V) then P.Window := V else Usage;
-        'l': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.MinLen := V else Usage;
-        'b': if ParseSize(Copy(A, 3, 99), V) and (V <= OREP_MAX_CHUNK) then P.Chunk := V else Usage;
-        'a': if ParseSize(Copy(A, 3, 99), V) and (V <= 4096) then P.Align := V else Usage;
-        's': if ParseSize(Copy(A, 3, 99), V) and (V <= 64) then P.Density := V else Usage;
-        'D': if ParseSize(Copy(A, 3, 99), V) then P.MinDist := V else Usage;
-        'c': if ParseSize(Copy(A, 3, 99), V) and (V >= 1) and (V <= 4) then P.Cands := V else Usage;
-        'r': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.RunKeep := V else Usage;
+        'w': if ParseSize(Copy(A, 3, 99), V) then P.Window := V else Usage('bad value: ' + A);
+        'l': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.MinLen := V else Usage('bad value: ' + A);
+        'b': if ParseSize(Copy(A, 3, 99), V) and (V <= OREP_MAX_CHUNK) then P.Chunk := V else Usage('bad value: ' + A);
+        'a': if ParseSize(Copy(A, 3, 99), V) and (V <= 4096) then P.Align := V else Usage('bad value: ' + A);
+        's': if ParseSize(Copy(A, 3, 99), V) and (V <= 64) then P.Density := V else Usage('bad value: ' + A);
+        'D': if ParseSize(Copy(A, 3, 99), V) then P.MinDist := V else Usage('bad value: ' + A);
+        'c': if ParseSize(Copy(A, 3, 99), V) and (V >= 1) and (V <= 4) then P.Cands := V else Usage('bad value: ' + A);
+        'r': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.RunKeep := V else Usage('bad value: ' + A);
         't': if ParseSize(Copy(A, 3, 99), V) and (V <= 256) then
-             begin P.Threads := V; ThreadsSet := True; end else Usage;
-        'y': if ParseSize(Copy(A, 3, 99), V) and (V <= 1000000) then P.SpinUs := V else Usage;
-        'M': if ParseSize(Copy(A, 3, 99), V) then MemLimit := V else Usage;
+             begin P.Threads := V; ThreadsSet := True; end else Usage('bad value: ' + A);
+        'y': if ParseSize(Copy(A, 3, 99), V) and (V <= 1000000) then P.SpinUs := V else Usage('bad value: ' + A);
+        'M': if ParseSize(Copy(A, 3, 99), V) then MemLimit := V else Usage('bad value: ' + A);
       else
-        Usage;
+        Usage('unknown option: ' + A);
       end;
     end
+    else if (Length(A) = 2) and (A[1] = '-') and (Pos(A[2], 'wlbasDcrtyM') > 0) then
+      Usage(A + ' needs its value attached, as ' + A + '64')
     else if (Length(A) > 1) and (A[1] = '-') then
-      Usage
+      Usage('unknown option: ' + A)
     else if InName = '' then InName := A
     else if OutName = '' then OutName := A
-    else Usage;
+    else Usage('too many file names: ' + A);
   end;
   Decode := Mode = '-d';
   Verify := Mode = 'verify';
   if Mode = '-i' then
   begin
-    if (InName = '') or (OutName <> '') then Usage;
+    if (InName = '') or (OutName <> '') then Usage('-i takes one stream');
     ShowInfo(InName);
   end;
   if Verify then
   begin
-    if (InName = '') or (OutName <> '') then Usage;
+    if (InName = '') or (OutName <> '') then Usage('--verify takes one stream');
   end
-  else if (InName = '') or (OutName = '') then Usage;
+  else if InName = '' then Usage('missing the input and output names')
+  else if OutName = '' then Usage('missing the output name');
   { 2 threads give most of the speed (silesia 2.3 s -> 1.4 s; 4 and 8: 1.3 s) }
   if not ThreadsSet then
     if TThread.ProcessorCount >= 2 then P.Threads := 2 else P.Threads := 1;
