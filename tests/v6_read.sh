@@ -313,6 +313,10 @@ cp "$S/z.bin" "$S/del.bin"
 "$BIN" -d -delete "$S/del.osr" "$S/del.bin" && cmp -s "$S/del.bin" "$S/z.bin" || fail "-d -delete"
 [ ! -e "$S/del.osr" ] || fail "-d -delete kept the archive"
 cli_err '-delete needs a named input' -delete - "$S/o.osr"
+"$BIN" -b1 "$S/z.bin" "$S/b1.osr" && "$BIN" -b1mb "$S/z.bin" "$S/b1m.osr" && cmp -s "$S/b1.osr" "$S/b1m.osr" || fail "-b1 is not 1 MB"
+"$BIN" -b65536b "$S/z.bin" "$S/b1.osr" && "$BIN" -b64kb "$S/z.bin" "$S/b1m.osr" && cmp -s "$S/b1.osr" "$S/b1m.osr" || fail "-b65536b is not 64 KiB"
+cli_err '-b block size below 4 KiB' -b32b "$S/z.bin" "$S/o.osr"
+rm -f "$S/b1.osr" "$S/b1m.osr"
 rm -f "$S"/m.osr "$S"/m3.osr "$S"/m.out "$S"/s.osr "$S"/n.osr "$S"/n.out "$S"/del.bin
 set -e
 

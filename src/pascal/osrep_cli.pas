@@ -262,7 +262,10 @@ begin
   begin
     Mult := 1024 * 1024 * 1024;
     Delete(T, Length(T), 1);
-  end;
+  end
+  else if (Length(T) >= 1) and (T[Length(T)] = 'b') then
+    { bytes, for the options whose bare number is megabytes }
+    Delete(T, Length(T), 1);
   if not ParseNumber(T, N) then
     Exit(False);
   if (Mult <> 0) and (N > High(QWord) div Mult) then
@@ -568,7 +571,8 @@ begin
   Say('  osrep --version');
   Say('methods: -m6 long range, format v7 (default); -m0..-m5 block LZ, v6');
   Say('encode options:');
-  Say('  -bN      block size (default 8mb)');
+  Say('  -bN      block size, N MB, or with kb/mb/gb, or bytes with b');
+  Say('           (default 8mb; at least 4kb)');
   Say('  -lN      minimum match length (default 512 with -m6, 4 with -m0..-m5;');
   Say('           -m6 -l32 --align=1 without a backend)');
   Say('  -cN      hash insertion stride (default 1)');
@@ -1092,8 +1096,19 @@ begin
     end
     else if (Copy(A, 1, 2) = '-b') and NumberAfter(A, 3) then
     begin
-      if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) then
+      Rest := Copy(A, 3, MaxInt);
+      if not ParseSize(Rest, N) or (N = 0) then
         CmdError('invalid -b block size: ' + A);
+      { as srep: a bare number is megabytes (-b32 = 32 MB; before 0.0.23
+        it was bytes, a 32-byte block); bytes are written with "b" }
+      if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
+      begin
+        if N > QWord(High(LongWord)) div (1024 * 1024) then
+          CmdError('invalid -b block size: ' + A);
+        N := N * 1024 * 1024;
+      end;
+      if N < 4096 then
+        CmdError('-b block size below 4 KiB: ' + A);
       EncOptions.BlockSize := N;
       EncOptionsUsed := True;
     end

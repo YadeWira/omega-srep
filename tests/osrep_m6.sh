@@ -78,7 +78,7 @@ for f in "$CORPUS"/*; do
   # minlen align block digest
   for opts in "512 16 8388608 0" "64 1 65536 0" "32 1 65536 1" "128 32 1048576 0"; do
     set -- $opts
-    cli=(-m6 "-l$1" "--align=$2" "-b$3")
+    cli=(-m6 "-l$1" "--align=$2" "-b$3b")
     [ "$4" = 0 ] && cli+=(-hash-)
     w="$TMP/w/$name.$1.$2.$3.$4"
     "$NAT/osrep" "${cli[@]}" "$f" "$w.cli" >/dev/null 2>&1 || fail "cli $name $opts"

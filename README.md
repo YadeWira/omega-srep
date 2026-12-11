@@ -43,7 +43,8 @@ preprocessing, decompression, verification and inspection.
   Implementation notes and the open limitations are in
   `docs/implementation-notes.md`; the 0.0.23 notes are in
   `docs/release-0.0.23.md`.
-- **srep compatibility (0.0.23):** `-d -M<N>` refuses an archive that needs
+- **srep compatibility (0.0.23):** `-b32` is 32 MB as in srep (it was 32
+  bytes); `-d -M<N>` refuses an archive that needs
   more memory to decode; `osrep < in > out` with no names, `-delete`
   (checked first), srep's `-V`, `--decompress`, `--info`, `-s-`/`-s`.
 - **Progress (0.0.22):** `-v` prints a summary line at the end (bytes in

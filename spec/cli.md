@@ -169,6 +169,10 @@ it works, and ends it with a new line when the command ends, also after an
 error. `-v0` is the default (nothing). `-v` never changes the archive or the
 output, and `--verify` and `-i` ignore it (since 0.0.22).
 
+`-b<N>` without a unit is megabytes, as in srep (`-b32` = 32 MB); bytes are
+written with `b` (`-b65536b`); a block under 4 KiB is a command-line error
+(since 0.0.23; before, a bare number was bytes).
+
 `-M<N>` (with `-d`; MB, or `kb`/`mb`/`gb`) refuses an archive whose decode
 needs more memory, with exit code 3 and no output: a v7 archive is measured
 before anything is written (the pages kept for later matches, the block and

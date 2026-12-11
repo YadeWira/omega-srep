@@ -3,6 +3,15 @@
 **2026-12-11.** The formats, the archives and the library API are unchanged:
 the same input and options give the same `.osr`, byte for byte.
 
+## Fix
+
+- **`-b<N>` without a unit is megabytes, as in srep.** It was bytes:
+  `osrep -b32 in` wrote 32-byte blocks (a 1 MB file gave a 2 MB archive)
+  where srep's `-b32` is 32 MB, and `-b1` practically never ended. Found
+  by Testillo, the server's command-line tester. `-b` with `kb`/`mb`/`gb`
+  is unchanged; bytes are written with `b` (`-b65536b`), and a block under
+  4 KiB is a command-line error (2). `-mem` and `-M` also take `b`.
+
 ## New
 
 - **`-M<N>`: a memory limit for `-d`** (MB, or `kb`/`mb`/`gb`). An archive
@@ -30,6 +39,8 @@ the same input and options give the same `.osr`, byte for byte.
 
 ## Tests
 
+- `-b1` gives the archive of `-b1mb`, `-b65536b` the one of `-b64kb`, and
+  `-b32b` is refused.
 - `tests/v6_read.sh`: `-M1kb` refuses a v7 and a v6 archive with exit 3
   and no output, `-M1gb` decodes them, `-mem1kb` with `-d` is the limit,
   `-M` without `-d` is refused; `-V`, `--decompress`, `--info`; the ignored
