@@ -31,6 +31,46 @@ uses
 const
   BufSize = 1 shl 20;
 
+{ CPUs online.  FPC 3.2.2 answers TThread.ProcessorCount = 1 on Linux (and
+  may on other Unix), which left the -t default at one thread in 0.0.13. }
+{$IFDEF DARWIN}
+function sysconf(Name: LongInt): PtrInt; cdecl; external 'c';
+const
+  SC_NPROCESSORS_ONLN = 58;
+{$ENDIF}
+
+function CpuCount: LongInt;
+{$IFDEF LINUX}
+var
+  F: TextFile;
+  S: string;
+{$ENDIF}
+begin
+{$IFDEF LINUX}
+  Result := 0;
+  AssignFile(F, '/proc/cpuinfo');
+  Reset(F);
+  if IOResult = 0 then
+  begin
+    while not Eof(F) do
+    begin
+      ReadLn(F, S);
+      if IOResult <> 0 then Break;
+      if Copy(S, 1, 9) = 'processor' then Inc(Result);
+    end;
+    CloseFile(F);
+    if IOResult <> 0 then ;
+  end;
+{$ELSE}
+  {$IFDEF DARWIN}
+  Result := sysconf(SC_NPROCESSORS_ONLN);
+  {$ELSE}
+  Result := TThread.ProcessorCount;
+  {$ENDIF}
+{$ENDIF}
+  if Result < 1 then Result := 1;
+end;
+
 { The help text, to F. }
 procedure WriteHelp(var F: Text);
 begin
@@ -415,7 +455,7 @@ begin
   else if OutName = '' then Usage('missing the output name');
   { 2 threads give most of the speed (silesia 2.3 s -> 1.4 s; 4 and 8: 1.3 s) }
   if not ThreadsSet then
-    if TThread.ProcessorCount >= 2 then P.Threads := 2 else P.Threads := 1;
+    if CpuCount >= 2 then P.Threads := 2 else P.Threads := 1;
 
   if (not Verify) and (InName <> '-') and (OutName <> '-') and
     SameExistingFile(InName, OutName) then

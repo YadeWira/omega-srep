@@ -172,7 +172,22 @@ for sig in INT TERM; do
   kill -s $sig $pid; wait $pid; rc=$?
   [ ! -e "$W/sig.orp" ] || bad "SIG$sig left sig.orp (status $rc)"
 done
-rm -f "$W/big.bin" "$W/sig.orp"
+# the default really runs two workers, as -t2 does: main + 2 (0.0.13 ran one
+# thread on Linux)
+if [ -r /proc/self/status ] && [ "$(nproc)" -ge 2 ]; then
+  for t in default:3 -t2:3 -t1:1; do
+    opt=${t%:*}; [ "$opt" = default ] && opt=
+    "$NAT" -q $opt "$W/big.bin" "$W/thr.orp" &
+    pid=$!; max=0
+    while n=$(awk '/^Threads:/{print $2}' /proc/$pid/status 2>/dev/null) && [ -n "$n" ]; do
+      [ "$n" -gt "$max" ] && max=$n
+      sleep 0.02
+    done
+    wait $pid
+    [ "$max" -eq "${t#*:}" ] || bad "${t%:*}: $max threads, expected ${t#*:}"
+  done
+fi
+rm -f "$W/big.bin" "$W/sig.orp" "$W/thr.orp"
 
 echo "== stdin / stdout"
 "$NAT" -q - - < "$C/mixed.bin" > "$W/s.orp" || bad "stdin encode"

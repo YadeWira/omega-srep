@@ -16,6 +16,8 @@ jobs:
         run: |
           fpc -iV
           cc --version | head -1
+          printf 'program c; uses cthreads, Classes; begin WriteLn(TThread.ProcessorCount) end.' > cpus.lpr
+          fpc cpus.lpr >/dev/null && echo "FPC ProcessorCount: $(./cpus), hw.ncpu: $(sysctl -n hw.ncpu)"
       - name: Native CDC and match finder vs Pascal
         run: |
           bash tests/native_cdc.sh
