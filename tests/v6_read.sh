@@ -40,7 +40,7 @@ BIN="$BUILD/osrep"
 [ -x "$BIN" ] || fail "binary was not produced"
 
 echo "== version =="
-[ "$("$BIN" --version)" = "OSREP 0.0.23 (2026-12-11)" ] || fail "--version text"
+[ "$("$BIN" --version)" = "OSREP 0.1.0 (2026-12-22)" ] || fail "--version text"
 
 echo "== fixtures: -d round-trip =="
 if ! bash "$ROOT/tests/golden/inputs.sh" "$IN" >"$TMP/inputs.log" 2>&1; then

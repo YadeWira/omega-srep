@@ -515,6 +515,11 @@ begin
   Literals := Buf.Finish;
 end;
 
+{ TThread.ProcessorCount is 1 on Linux and macOS with FPC 3.2.2 }
+{$ifdef darwin}
+function CSysconf(Name: LongInt): PtrInt; cdecl; external 'c' name 'sysconf';
+{$endif}
+
 function OsrepCpuCount: LongInt;
 {$ifdef linux}
 var
@@ -543,7 +548,11 @@ begin
 end;
 {$else}
 begin
+  {$ifdef darwin}
+  Result := CSysconf(58);   { _SC_NPROCESSORS_ONLN }
+  {$else}
   Result := TThread.ProcessorCount;
+  {$endif}
   if Result < 1 then
     Result := 1;
 end;
@@ -1205,12 +1214,17 @@ begin
     Params.Mem := PByte(TCustomMemoryStream(InStream).Memory)
   else
   begin
-    { 32 MiB; with small windows there are many more candidates, spread
-      over the file, and 64 MiB saves reads (silesia -l64: 11.8 s against
-      9.1 s, the index already takes 128 MiB there) }
+    { the shorter the matches, the more candidates, spread over the file,
+      and the more a small buffer reads again.  Bytes read on silesia
+      (211 MB) with 8 / 32 / 64 MiB: -l64 42 / 10 / 2.3 GB, -l128 11 / 3 /
+      1.2 GB, -l512 1.1 / 0.93 / 0.87 GB.  So 8 MiB from -l512, where it
+      saves 24 MiB of memory and the time is the same (also with a cold
+      cache and 300 MiB of memory for a 1 GB input, measured 2026-12-22) }
     BufCap := 32 shl 20;
     if Win < 64 then
-      BufCap := 64 shl 20;
+      BufCap := 64 shl 20
+    else if Win >= 256 then
+      BufCap := 8 shl 20;   { -l512 (the default) and longer }
     { tests force a tiny buffer to run every refill path on small inputs }
     if GetEnvironmentVariable('OSREP_LR_BUF') <> '' then
       BufCap := StrToQWordDef(GetEnvironmentVariable('OSREP_LR_BUF'), BufCap)

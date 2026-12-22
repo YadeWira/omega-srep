@@ -26,7 +26,7 @@ fi
 echo "== qemu round-trip =="
 cp "$ROOT/tests/corpus/text.bin" "$TMP/in.bin"
 Q="qemu-aarch64 -L /usr/aarch64-linux-gnu"
-$Q "$BIN" --version | grep -q 'OSREP 0.0' || fail "version"
+$Q "$BIN" --version | grep -q 'OSREP 0\.' || fail "version"
 $Q "$BIN" -m5 "$TMP/in.bin" "$TMP/out.osr" || fail "encode"
 $Q "$BIN" --verify "$TMP/out.osr" || fail "verify"
 $Q "$BIN" -d "$TMP/out.osr" "$TMP/back.bin" || fail "decode"

@@ -21,7 +21,7 @@ it is licensed MIT, and its own formats are **v6** and **v7**: blocks with CRC-3
 VHASH-128 digest, a footer that chains the block CRCs, and a CLI for
 preprocessing, decompression, verification and inspection.
 
-- **Status: 0.0.23 checkpoint (pre-release).** The v6 reader and writer are
+- **Status: 0.1.0 checkpoint (pre-release).** The v6 reader and writer are
   implemented in `src/pascal/`: container, CRC-32C, VHASH-128 block digest,
   `-d`, `--verify`, `-i`, `-dup` write/read/restore, `-m0` stored, dedup-only
   `-m1` (fixed-window CDC) and `-m2` (order-1 CDC), a hash-chain match finder
@@ -39,10 +39,12 @@ preprocessing, decompression, verification and inspection.
   Pascal reference, the library (73 checks, 103 with the corpus), the
   frozen v7 archives in `tests/fixtures/v7/` and a structure-aware v7
   fuzzer (`tests/fuzz_v7.sh`).
-  Every 0.0.x release is a pre-release; 1.0.0 is the first stable release.
+  Every 0.x release is a pre-release; 1.0.0 is the first stable release.
   Implementation notes and the open limitations are in
-  `docs/implementation-notes.md`; the 0.0.23 notes are in
-  `docs/release-0.0.23.md`.
+  `docs/implementation-notes.md`; the 0.1.0 notes are in
+  `docs/release-0.1.0.md`.
+- **0.1.0:** the default `-m6` encodes a little faster and uses less
+  memory, with the same output; on macOS it now uses several threads.
 - **srep compatibility (0.0.23):** `-b32` is 32 MB as in srep (it was 32
   bytes); `-d -M<N>` refuses an archive that needs
   more memory to decode; `osrep < in > out` with no names, `-delete`

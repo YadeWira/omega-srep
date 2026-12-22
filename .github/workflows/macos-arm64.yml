@@ -59,6 +59,24 @@ jobs:
             -o./build/macos/osrep ./src/pascal/osrep.lpr
           build/macos/osrep --version
           file build/macos/osrep
+      - name: -m6 threads (FPC reports one CPU here)
+        run: |
+          seq 30000000 > big.txt
+          for t in default -t1; do
+            a=""; [ $t = default ] || a=$t
+            build/macos/osrep $a big.txt big.osr & p=$!
+            max=0
+            while kill -0 $p 2>/dev/null; do
+              n=$(ps -M $p | tail -n +2 | wc -l | tr -d ' ')
+              [ "$n" -gt "$max" ] && max=$n
+              sleep 0.05
+            done
+            wait $p
+            echo "$t: $max threads (hw.ncpu $(sysctl -n hw.ncpu))"
+            eval "n_${t#-}=$max"
+          done
+          [ "$n_default" -gt "$n_t1" ]
+          rm big.txt big.osr
       - uses: actions/upload-artifact@v4
         with:
           name: osrep-macos-arm64

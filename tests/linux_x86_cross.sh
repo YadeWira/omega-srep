@@ -20,7 +20,7 @@ file "$BIN" | grep -q 'ELF 32-bit.*Intel i386' || fail "not an i386 ELF"
 
 echo "== round-trip =="
 cp "$ROOT/tests/corpus/text.bin" "$TMP/in.bin"
-"$BIN" --version | grep -q 'OSREP 0.0' || fail "version"
+"$BIN" --version | grep -q 'OSREP 0\.' || fail "version"
 "$BIN" -m5 "$TMP/in.bin" "$TMP/out.osr" || fail "encode"
 "$BIN" --verify "$TMP/out.osr" || fail "verify"
 "$BIN" -d "$TMP/out.osr" "$TMP/back.bin" || fail "decode"

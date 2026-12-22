@@ -70,13 +70,14 @@ typedef struct {
 #define LR_WAYS 4u
 #define LR_BUCKET 6u   /* u32 words per bucket: 4 tags of 16 bits, 4 idx */
 #define LR_CHUNK0 4096u
-#define LR_AHEAD 32u    /* osrep_lr_scan: hashes computed ahead (filter prefetch) */
-#define LR_RING 64u     /* > LR_AHEAD, a power of two */
+#define LR_BLOCK 32u    /* osrep_lr_scan: hashes computed a block ahead */
 #define LR_FAHEAD 8u    /* osrep_lr_feed, osrep_lr_filter_add: prefetch distance */
 #if defined(__GNUC__) || defined(__clang__)
 #define LR_PREFETCH(p) __builtin_prefetch(p)
+#define LR_RARE(x) __builtin_expect(!!(x), 0)
 #else
 #define LR_PREFETCH(p) ((void)0)
+#define LR_RARE(x) (x)
 #endif
 
 /* word-at-a-time access (little-endian GCC and Clang; byte loops elsewhere) */
@@ -432,56 +433,71 @@ void osrep_lr_filter_add(uint8_t *filter, uint32_t fbits, const uint64_t *m,
 
 /* ---- step 2: the positions worth a lookup ----------------------------- */
 
+/* The mixed hashes of the positions [a, a + LR_BLOCK) below hi, into m, and
+   the prefetch of their filter words.  h is the rolling hash at a (d holds
+   the byte of position lo, out[b] = (b + 1) * LR_B^win); returns the one
+   after the block. */
+static uint64_t lr_block(const uint8_t *d, uint64_t lo, uint64_t a,
+                         uint64_t hi, uint32_t win, const uint64_t *out,
+                         const uint8_t *filter, uint64_t fmask, uint64_t h,
+                         uint64_t *m) {
+  const uint8_t *c = d + (size_t)(a - lo);
+  const uint32_t len = hi - a < LR_BLOCK ? (uint32_t)(hi - a) : LR_BLOCK;
+  const uint32_t roll = hi - a > len ? len : len - 1u; /* none past hi - 1 */
+  uint32_t j;
+  for (j = 0; j < len; j++) {
+    m[j] = lr_mix(h);
+    LR_PREFETCH(&filter[(m[j] & fmask) >> 3]);
+    if (j < roll) h = h * LR_B + (uint64_t)(c[j + win] + 1u) - out[c[j]];
+  }
+  return h;
+}
+
 /* The positions q in [lo, hi) whose window passes the filter or that are
    indexed (q a multiple of step; `ns` is the first one >= lo), in order,
    as pairs out[2 i] = q, plus 2^63 when it passed, and out[2 i + 1] = the
    mixed hash.  d points at the byte of position lo; the bytes up to
    hi - 1 + win must be there.  Writes at most `cap` pairs; returns how
    many, and in *next the position it stopped at (hi when it is done; the
-   next call starts there, with the indexed position after it). */
+   next call starts there, with the indexed position after it).
+
+   The hashes are worked out a block ahead of the tests, so the filter's
+   word for a position is on its way before the position is tested. */
 uint64_t osrep_lr_scan(const uint8_t *d, uint64_t lo, uint64_t hi,
                        uint64_t ns, uint32_t win, uint32_t step,
                        const uint8_t *filter, uint32_t fbits, uint64_t *out,
                        uint64_t cap, uint64_t *next) {
   const uint64_t fmask = (UINT64_C(1) << fbits) - 1u;
-  uint64_t ring[LR_RING], bwb = 1, h, q, a, cnt = 0;
-  const uint8_t *ca;
-  uint32_t i;
+  uint64_t ring[2][LR_BLOCK], gone[256], bwb = 1, h, q, cnt = 0;
+  uint32_t i, k = 0;
   *next = lo;
   if (lo >= hi || win == 0 || step == 0) {
     *next = hi > lo ? hi : lo;
     return 0;
   }
   for (i = 0; i < win; i++) bwb *= LR_B;  /* LR_B^win */
-  /* the hashes run up to LR_AHEAD positions ahead, so the filter's word
-     for a position is fetched before the position is tested */
-  h = lr_hash(d, win);
-  ca = d;
-  a = lo;
-  for (q = lo; q < hi; q++) {
-    uint64_t m;
-    int pass;
-    while (a < hi && a <= q + LR_AHEAD) {
-      uint64_t ma = lr_mix(h);
-      ring[a & (LR_RING - 1u)] = ma;
-      LR_PREFETCH(&filter[(ma & fmask) >> 3]);
-      if (a + 1u < hi) {
-        h = h * LR_B + (uint64_t)(ca[win] + 1u) - (uint64_t)(ca[0] + 1u) * bwb;
-        ca++;
+  for (i = 0; i < 256; i++) gone[i] = (uint64_t)(i + 1u) * bwb;
+  h = lr_block(d, lo, lo, hi, win, gone, filter, fmask, lr_hash(d, win),
+               ring[0]);
+  for (q = lo; q < hi; k ^= 1u) {
+    const uint32_t len = hi - q < LR_BLOCK ? (uint32_t)(hi - q) : LR_BLOCK;
+    uint32_t j;
+    if (hi - q > LR_BLOCK)
+      h = lr_block(d, lo, q + LR_BLOCK, hi, win, gone, filter, fmask, h,
+                   ring[k ^ 1u]);
+    for (j = 0; j < len; j++, q++) {
+      const uint64_t m = ring[k][j];
+      const int pass = lr_ftest(filter, fmask, m);
+      if (LR_RARE(pass | (q == ns))) {
+        if (cnt == cap) {
+          *next = q;
+          return cnt;
+        }
+        out[2u * cnt] = q | ((uint64_t)pass << 63);
+        out[2u * cnt + 1u] = m;
+        cnt++;
+        if (q == ns) ns += step;
       }
-      a++;
-    }
-    m = ring[q & (LR_RING - 1u)];
-    pass = lr_ftest(filter, fmask, m);
-    if (pass || q == ns) {
-      if (cnt == cap) {
-        *next = q;
-        return cnt;
-      }
-      out[2u * cnt] = q | ((uint64_t)pass << 63);
-      out[2u * cnt + 1u] = m;
-      cnt++;
-      if (q == ns) ns += step;
     }
   }
   *next = hi;

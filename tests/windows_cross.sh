@@ -33,7 +33,7 @@ for exe in "$W64" "$W32"; do
   mkdir -p "$work"
   cp "$TMP/in.bin" "$work/in.bin"
   (cd "$work" && WINEDEBUG=-all wine "$exe" --version > version.txt) || fail "$name --version"
-  grep -q 'OSREP 0.0' "$work/version.txt" || fail "$name version"
+  grep -q 'OSREP 0\.' "$work/version.txt" || fail "$name version"
   (cd "$work" && WINEDEBUG=-all wine "$exe" -m5 in.bin out.osr) || fail "$name encode"
   (cd "$work" && WINEDEBUG=-all wine "$exe" --verify out.osr) || fail "$name verify"
   (cd "$work" && WINEDEBUG=-all wine "$exe" -d out.osr back.bin) || fail "$name decode"
