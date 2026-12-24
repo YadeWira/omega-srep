@@ -50,7 +50,7 @@ importa, porque estos programas van delante de un compresor.
   la diferencia crece (`scoreboard.md`).
 - **`-m3` y `-m5` dejan la salida más chica, pero empeoran mucho lo que da
   `xz`.** Solo sirven sin compresor detrás.
-- **SREP comprime más rápido en los cuatro**, y con 3 a 6 veces menos CPU:
+- **SREP comprime más rápido en los cuatro**, y con 4 a 7 veces menos CPU:
   `-m6` reparte su trabajo entre varios hilos. Omega es más lento que `-m6`.
 - **Memoria:** `-m6` usa lo mismo que SREP en versions y zpaqstd-history, y más
   en silesia (43 contra 31 MB) y real64 (72 contra 21 MB).
