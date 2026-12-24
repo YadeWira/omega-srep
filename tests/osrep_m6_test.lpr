@@ -220,7 +220,24 @@ begin
   Check(OsrepM6Encode(nil, 10, @S[0], 100, Len, P) = OSREP_M6_E_ARG,
     'nil source rejected');
 
-  for PI := 0 to 4 do
+  OsrepM6ParamsFor(Q, obDefault);
+  Check((Q.MinLen = P.MinLen) and (Q.ShortLen = 0) and (Q.RepLen = 0),
+    'obDefault');
+  OsrepM6ParamsFor(P, obXz);
+  Check((OsrepM6Check(P) = OSREP_M6_OK) and (P.ShortLen = 32) and
+    (P.Window = 64 shl 20), 'obXz');
+  Q := P; Q.ShortLen := 31;
+  Check(OsrepM6Check(Q) = OSREP_M6_E_ARG, 'ShortLen 31 rejected');
+  Q := P; Q.ShortLen := P.MinLen + 1;
+  Check(OsrepM6Check(Q) = OSREP_M6_E_ARG, 'ShortLen over MinLen rejected');
+  Q := P; Q.ShortAlign := 0;
+  Check(OsrepM6Check(Q) = OSREP_M6_E_ARG, 'ShortAlign 0 rejected');
+  OsrepM6ParamsFor(P, obZpaq);
+  Check((OsrepM6Check(P) = OSREP_M6_OK) and (P.RepLen = 16), 'obZpaq');
+  Q := P; Q.RepLen := 15;
+  Check(OsrepM6Check(Q) = OSREP_M6_E_ARG, 'RepLen 15 rejected');
+
+  for PI := 0 to 6 do
   begin
     OsrepM6ParamsDefault(P);
     case PI of
@@ -229,6 +246,8 @@ begin
       3: P.Digest := True;
       4: begin P.MinLen := 128; P.Align := 32; P.BlockSize := 65536;
            P.Threads := 8; end;
+      5: begin OsrepM6ParamsFor(P, obXz); P.Window := 65536; end;
+      6: OsrepM6ParamsFor(P, obZpaq);
     end;
     for Kind := 0 to 3 do
       for I := 0 to High(Sizes) do
@@ -348,6 +367,24 @@ begin
     WriteLn('osrep_m6 self: ', Checks, ' checks, ', Fails, ' failures');
     if Fails > 0 then
       Halt(1);
+  end
+  else if (ParamCount = 6) and (ParamStr(1) = 'for') then
+  begin
+    { for <in> <out> <1 xz, 2 zstd, 3 zpaq> <window bytes, 0 = its own>
+      <threads>; prints OsrepM6EncMem }
+    OsrepM6ParamsFor(P, TOsrepM6Backend(StrToInt(ParamStr(4))));
+    if ParamStr(5) <> '0' then
+      P.Window := StrToQWord(ParamStr(5));
+    P.Threads := StrToInt(ParamStr(6));
+    Src := LoadFile(ParamStr(2));
+    S := Encode(Src, P, R);
+    if R <> OSREP_M6_OK then
+    begin
+      WriteLn(StdErr, 'encode: ', OsrepM6LastError);
+      Halt(1);
+    end;
+    SaveFile(ParamStr(3), BytesPtr(S), Length(S));
+    WriteLn(OsrepM6EncMem(Length(Src), P));
   end
   else if (ParamCount in [7, 8]) and (ParamStr(1) = 'enc') then
   begin

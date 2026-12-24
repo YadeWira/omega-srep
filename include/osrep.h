@@ -37,7 +37,7 @@ extern "C" {
 #define OSREP_CALL
 #endif
 
-#define OSREP_API_VERSION 3   /* 2: osrep_run(); 3: method 6, align,
+#define OSREP_API_VERSION 3   /* 2: osrep_run(); 3: method 6, align, backend,
                                  osrep_api_version() */
 
 enum {
@@ -56,6 +56,16 @@ enum {
 
 /* Error codes may be added. A caller treats one it does not know as an
    error, as it treats OSREP_E_DATA. */
+
+/* osrep_options.backend. With one, min_match is the shortest match it takes
+   (under 32, and so the default 4 too: the backend's own). XZ is for xz -9,
+   ZSTD for --long=27, ZPAQ for zpaq -m1. */
+enum {
+  OSREP_BACKEND_NONE = 0,
+  OSREP_BACKEND_XZ = 1,
+  OSREP_BACKEND_ZSTD = 2,
+  OSREP_BACKEND_ZPAQ = 3
+};
 
 typedef struct osrep_options {
   uint32_t struct_size;   /* sizeof(osrep_options), or 0 */
@@ -79,12 +89,16 @@ typedef struct osrep_options {
   int32_t  digest;        /* -1 = default (VHASH-128), 0 = none (-hash-) */
   int32_t  align;         /* method 6 (--align): 0 = 16, up to 4096; 1 in
                              front of zpaq -m1. API 3; it was reserved[0] */
-  uint32_t reserved[7];   /* must be zero */
+  int32_t  backend;       /* method 6 (--for): OSREP_BACKEND_*, the program
+                             that compresses the archive afterwards */
+  uint32_t window_mb;     /* its dictionary in MiB (--window), with xz and
+                             zstd: 0 = 64 and 128 */
+  uint32_t reserved[5];   /* must be zero */
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 
-/* "OSREP 0.1.3" */
+/* "OSREP 0.2.0" */
 const char *OSREP_CALL osrep_version(void);
 
 /* The OSREP_API_VERSION the library was built with (since API 3). */

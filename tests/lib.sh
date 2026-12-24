@@ -110,6 +110,31 @@ for name in text mixed zeros random tiny; do
   done
 done
 
+echo "== backend == the CLI's --for =="
+python3 - "$TMP/far.bin" <<'PY'
+import random, sys
+r = random.Random(5)
+a = r.getrandbits(8 * (3 << 20)).to_bytes(3 << 20, 'little')
+out = bytearray(a)
+for k in range(40):
+    p = r.randrange(len(a) - 700)
+    out += a[p:p + r.randrange(20, 700)] + bytes([k])
+open(sys.argv[1], 'wb').write(out)
+PY
+for name in text mixed zeros far; do
+  f="$CORPUS/$name.bin"; [ "$name" = far ] && f="$TMP/far.bin"
+  for o in "0 0 1:1 0:--for=xz" "0 0 1:1 1:--for=xz --window=1" \
+           "40 2 4:2 2:--for=zstd --window=2 -l40 --align=2" "0 0 2:3 0:--for=zpaq"; do
+    IFS=: read -r a b c <<<"$o"
+    # shellcheck disable=SC2086
+    "$CLI" $c "$f" "$TMP/cli6.osr" || fail "CLI $c $name"
+    # shellcheck disable=SC2086
+    "$TMP/test_lib" --emit-m6 $a "$f" "$TMP/lib6.osr" $b || fail "library $c $name"
+    cmp "$TMP/cli6.osr" "$TMP/lib6.osr" || fail "backend differs: $name $c"
+    "$CLI" -d "$TMP/lib6.osr" - | cmp - "$f" || fail "backend round trip: $name $c"
+  done
+done
+
 echo "== the library reads v7 (-m6, the CLI default) =="
 for name in text mixed zeros tiny; do
   f="$CORPUS/$name.bin"

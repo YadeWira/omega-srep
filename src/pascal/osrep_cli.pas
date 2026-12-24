@@ -1287,26 +1287,10 @@ begin
   begin
     if EncOptions.Method <> 6 then
       CmdError('--for goes with -m6');
-    { again: -l and --align may have come before it.  Given with --for, -l
-      is the shortest match it takes }
-    SetLongRangeBackend(EncOptions, Backend);
     if (MinMatchArg > 0) and (MinMatchArg < 32) then
       CmdError('-l is 32 or more with --for');
-    if MinMatchArg > 0 then
-      if (EncOptions.LrShort > 0) and (MinMatchArg < EncOptions.MinMatch) then
-        EncOptions.LrShort := MinMatchArg
-      else
-      begin
-        EncOptions.MinMatch := MinMatchArg;
-        EncOptions.LrShort := 0;
-      end;
-    if AlignArg > 0 then
-    begin
-      EncOptions.Align := AlignArg;
-      EncOptions.LrShortAlign := AlignArg;
-    end;
-    if WindowArg > 0 then
-      EncOptions.LrWindow := WindowArg;
+    ApplyLongRangeBackend(EncOptions, Backend, MinMatchArg, AlignArg,
+      WindowArg);
   end;
 end;
 

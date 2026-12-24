@@ -1,7 +1,7 @@
 # API embebible de `-m6` (`osrep_m6.pas`)
 
 **Desde 0.0.16 (2026-11-26).** Para programas que llevan OSREP adentro, como
-PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 0.1.3.
+PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 0.2.0.
 Es `-m6` (formato `.osr` v7, congelado) de memoria a memoria, en una unidad Pascal con los fuentes en C
 que se pueden copiar a otro repo, como `src/orep`. No reemplaza a
 `libosrep` (la librería con ABI de C de `docs/osrep-library.md`): es otra
@@ -42,6 +42,21 @@ R := OsrepM6Decode(Stream, StreamLen, Out, Orig);   { Out de Orig bytes exactos 
 | `BlockSize` | 8 MiB | 64 KiB..256 MiB | bloque de literales del stream; no cambia los matches |
 | `Threads` | 1 | ≥ 0 | hilos de la búsqueda al comprimir (hasta 0.1.0 se ignoraba): 1 no crea ninguno, 0 es uno por CPU hasta 8, máximo 64. El stream es el mismo con cualquier valor. En Unix el programa necesita `cthreads`; sin él sigue en el hilo que llama. Descomprimir usa uno |
 | `Digest` | no | | VHASH-128 por bloque. Sin él quedan los CRC-32C de la tabla y de cada bloque |
+| `ShortLen` | 0 | 0, 32..`MinLen` | 0 = no. También toma repeticiones desde este largo si su origen está a más de `Window` bytes en los literales. Decide el tamaño del índice en lugar de `MinLen` |
+| `RepLen` | 0 | 0, ≥ 16 | 0 = no. Después de una coincidencia, repeticiones de este largo a la misma distancia |
+| `ShortAlign` | 1 | 1..4096 | `Align` para las dos anteriores |
+| `Window` | 0 | | alcance del backend, en bytes, para `ShortLen` |
+
+Los cuatro últimos son de 0.2.0 y los llena
+**`OsrepM6ParamsFor(P, obXz | obZstd | obZpaq)`**: lo mismo que `--for` del CLI.
+Un programa que llena el registro a mano, sin `OsrepM6ParamsDefault`, tiene que
+ponerlos en 0.
+
+```pascal
+OsrepM6ParamsFor(P, obXz);
+P.Window := DictSize;      { el diccionario real de lzma, si no es 64 MiB }
+P.ShortLen := 128;         { menos memoria y menos CPU; ahorra menos }
+```
 
 ## Memoria
 
@@ -61,6 +76,11 @@ Aparte de la entrada y la salida:
   stream. Escribe en el búfer de salida y copia las fuentes de los matches de
   ahí mismo, así que no guarda páginas ni bloques. Con digest, más un bloque.
   Medido (0.0.16): 1 MB con 6,5 GiB.
+
+Con `OsrepM6ParamsFor` el índice crece: una entrada cada 16 bytes con `obXz` y
+`obZstd`, y cada 32 con `obZpaq`. La cota de `OsrepM6EncMem` cuenta la lista de
+coincidencias en su peor caso, que con `RepLen` = 16 son 4,5 veces la entrada;
+lo que se usa de verdad está lejos de eso.
 
 ## Archivos para copiar
 

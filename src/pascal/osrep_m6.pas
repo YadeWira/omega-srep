@@ -65,9 +65,32 @@ type
     { a VHASH-128 digest per block (as the CLI writes by default); off, the
       table and every block still carry a CRC-32C }
     Digest: Boolean;
+    { Since 0.2.0; 0 = off, as OsrepM6ParamsDefault leaves them, and
+      OsrepM6ParamsFor sets them.  A program that fills the record by hand has
+      to set them too.
+      ShortLen (32..MinLen): also takes repeats from this length up, when
+      their source is more than Window bytes back in the literals, out of
+      reach for the backend.  It takes over the index: MinLen no longer sets
+      the memory, ShortLen does.
+      RepLen (16 or more): after a match, repeats of this length at the same
+      distance.
+      ShortAlign: Align for these two. }
+    ShortLen: LongWord;
+    ShortAlign: LongWord;
+    RepLen: LongWord;
+    Window: QWord;
   end;
 
+  { what compresses the stream afterwards (--for in the command line) }
+  TOsrepM6Backend = (
+    obDefault,   { OsrepM6ParamsDefault }
+    obXz,        { xz -9: Window 64 MiB; set it to the real dictionary }
+    obZstd,      { zstd --long=27: Window 128 MiB, likewise }
+    obZpaq);     { zpaq -m1, a plain LZ77 }
+
 procedure OsrepM6ParamsDefault(out P: TOsrepM6Params);
+{ the defaults, with the matches tuned for a backend }
+procedure OsrepM6ParamsFor(out P: TOsrepM6Params; Backend: TOsrepM6Backend);
 { OSREP_M6_OK if P is usable }
 function OsrepM6Check(const P: TOsrepM6Params): LongInt;
 
@@ -197,6 +220,28 @@ begin
   P.BlockSize := OSREP_M6_BLOCK_DEFAULT;
   P.Threads := 1;
   P.Digest := False;
+  P.ShortLen := 0;
+  P.ShortAlign := 1;
+  P.RepLen := 0;
+  P.Window := 0;
+end;
+
+procedure OsrepM6ParamsFor(out P: TOsrepM6Params; Backend: TOsrepM6Backend);
+const
+  Names: array[TOsrepM6Backend] of string = ('', 'xz', 'zstd', 'zpaq');
+var
+  Opt: TEncoderOptions;
+begin
+  OsrepM6ParamsDefault(P);
+  Opt := DefaultEncoderOptions;
+  if not SetLongRangeBackend(Opt, Names[Backend]) then
+    Exit;
+  P.MinLen := Opt.MinMatch;
+  P.Align := Opt.Align;
+  P.ShortLen := Opt.LrShort;
+  P.ShortAlign := Opt.LrShortAlign;
+  P.RepLen := Opt.LrRep;
+  P.Window := Opt.LrWindow;
 end;
 
 function OsrepM6Check(const P: TOsrepM6Params): LongInt;
@@ -210,6 +255,17 @@ begin
      (P.BlockSize > OSREP_M6_BLOCK_MAX) then
     Exit;
   if P.Threads < 0 then
+    Exit;
+  { 32 and 16: what OsrepM6Bound relies on }
+  if (P.ShortLen > 0) and ((P.ShortLen < OSREP_M6_MINLEN_MIN) or
+     (P.ShortLen > P.MinLen)) then
+    Exit;
+  if (P.RepLen > 0) and (P.RepLen < 16) then
+    Exit;
+  if ((P.ShortLen > 0) or (P.RepLen > 0)) and
+     ((P.ShortAlign < 1) or (P.ShortAlign > OSREP_M6_ALIGN_MAX)) then
+    Exit;
+  if P.Window > QWord(High(Int64)) then
     Exit;
   Result := OSREP_M6_OK;
 end;
@@ -235,8 +291,11 @@ var
 begin
   { header, seed, an empty table (count + CRC), footer; every block adds its
     header and digest.  A match takes at most 3 varints of the input size
-    and saves at least MinLen literal bytes: since MinLen >= 32 > 30, a
-    stream with matches is never larger than one without. }
+    and saves at least MinLen (or ShortLen) literal bytes: since both are
+    >= 32 > 30, a stream with matches is never larger than one without.  One
+    of RepLen, 16 bytes or more, starts less than 4097 bytes after another:
+    2 bytes of gap, 1 of length (one more for every 7 bits) and up to 10 of
+    distance. }
   PerBlock := OsrepBlockHeaderSize;
   Seed := 0;
   if P.Digest then
@@ -253,8 +312,19 @@ var
   Entries, Table, Filter, MaxMatch, Matches, TableBytes, Finder,
     Blocks, BS, Piece: QWord;
   TBits, FBits: LongWord;
-  T: QWord;
+  T, Win, Least, PerMatch: QWord;
 begin
+  Win := P.MinLen div 2;
+  Least := P.MinLen;
+  PerMatch := 24;
+  if P.ShortLen > 0 then
+  begin
+    Win := P.ShortLen div 2;
+    Least := P.ShortLen;
+    Inc(PerMatch, 8);   { the bytes removed before each match }
+  end;
+  if (P.RepLen > 0) and (P.RepLen < Least) then
+    Least := P.RepLen;
   { the finder: the hash table (6 u32 a bucket, 4 ways; the Pascal reference
     takes 8 u32 and a copy of the input), the bit filter (16 bits or more a
     window; the reference, 8), the match list, 24 bytes a match, grown by
@@ -262,7 +332,7 @@ begin
     once for each thread: the hashes of their indexed windows, and their
     positions worth a lookup, 16 bytes each, all of them at worst, grown by
     doubling; and what a thread touches of its stack }
-  Entries := SrcLen div (P.MinLen div 2) + 1;
+  Entries := SrcLen div Win + 1;
   TBits := 4;
   while (QWord(1) shl TBits) * 4 < Entries * 2 do
     Inc(TBits);
@@ -275,11 +345,11 @@ begin
   { no more threads than pieces; a piece is a multiple of MinLen / 2, so it
     may be a little under 256 KiB }
   T := QWord(OsrepLrThreadCount(P.Threads));
-  if T > SrcLen div (Piece - P.MinLen div 2) + 1 then
-    T := SrcLen div (Piece - P.MinLen div 2) + 1;
+  if T > SrcLen div (Piece - Win) + 1 then
+    T := SrcLen div (Piece - Win) + 1;
   if Piece > SrcLen then
     Piece := SrcLen;
-  Piece := 2 * (3 * Piece * 16 + 64 * 1024 + (Piece div (P.MinLen div 2) + 2) * 8);
+  Piece := 2 * (3 * Piece * 16 + 64 * 1024 + (Piece div Win + 2) * 8);
   Piece := Piece * T;
   if T > 1 then
     Inc(Piece, T * 64 * 1024);
@@ -290,9 +360,9 @@ begin
   Piece := 0;
 {$endif}
   Filter := (QWord(1) shl FBits) div 8;
-  { matches do not overlap and are at least MinLen long }
-  MaxMatch := SrcLen div P.MinLen + 1;
-  Matches := (3 * MaxMatch + 1024) * 24;
+  { matches do not overlap and are at least this long }
+  MaxMatch := SrcLen div Least + 1;
+  Matches := (3 * MaxMatch + 1024) * PerMatch;
   Finder := Table + Filter + Matches + Piece;
   { the blocks: the final match list, the encoded table (grown by doubling
     and copied once), and per block the input and literal buffers }
@@ -370,6 +440,10 @@ begin
       Opt.Method := 6;
       Opt.MinMatch := P.MinLen;
       Opt.Align := P.Align;
+      Opt.LrShort := P.ShortLen;
+      Opt.LrShortAlign := P.ShortAlign;
+      Opt.LrRep := P.RepLen;
+      Opt.LrWindow := P.Window;
       Opt.BlockSize := P.BlockSize;
       Opt.Stride := 1;
       Opt.Threads := P.Threads;

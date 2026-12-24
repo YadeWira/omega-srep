@@ -1,6 +1,6 @@
 # OSREP como librería para proyectos externos
 
-**Estado: OSREP 0.1.3, revisado el 2026-12-24.** Las secciones 2, 2.1, 3 y
+**Estado: OSREP 0.2.0, revisado el 2026-12-24.** Las secciones 2, 2.1, 3 y
 4.0 describen lo que hay; lo marcado como plan es del 2026-11-10 y no está
 hecho. La ABI **no está declarada estable**: es una decisión pendiente para
 la 1.0.0.
@@ -72,14 +72,14 @@ PAIA son consumidores naturales, aunque sus librerías aún no existan. Los
 ## 2. API de L0 (`osrep.h`)
 
 El header normativo es `include/osrep.h`; esto es lo que exporta la librería
-en 0.1.3, además de `osrep_run` (§2.1) y las seis funciones de 7-Zip.
+en 0.2.0, además de `osrep_run` (§2.1) y las seis funciones de 7-Zip.
 
 **Formatos:** `osrep_compress*` escribe v6 con los métodos 1 a 5 y v7 con el
-6, el default de la CLI (desde la API 3, después de 0.1.3).
+6, el default de la CLI (desde la API 3, en 0.2.0).
 `osrep_decompress*` lee los dos.
 
 ```c
-#define OSREP_API_VERSION 3   /* 2: osrep_run(); 3: método 6, align,
+#define OSREP_API_VERSION 3   /* 2: osrep_run(); 3: método 6, align, backend,
                                  osrep_api_version() */
 
 enum {
@@ -112,11 +112,14 @@ typedef struct osrep_options {
                                1 = VHASH-128 */
     int32_t  align;         /* método 6: 0 = 16, hasta 4096 (API 3; antes
                                era reserved[0]) */
-    uint32_t reserved[7];   /* debe ir en cero */
+    int32_t  backend;       /* método 6 (--for): 0 = ninguno, 1 = xz, 2 = zstd,
+                               3 = zpaq (OSREP_BACKEND_*) */
+    uint32_t window_mb;     /* --window, en MiB, con xz y zstd: 0 = 64 y 128 */
+    uint32_t reserved[5];   /* debe ir en cero */
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
-const char *OSREP_CALL osrep_version(void);       /* "OSREP 0.1.3" */
+const char *OSREP_CALL osrep_version(void);       /* "OSREP 0.2.0" */
 int OSREP_CALL osrep_api_version(void);           /* desde la API 3 */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
@@ -142,7 +145,9 @@ determinista, y cualquier otro valor se expande con `SeedFromNumber`, igual
 que `--seed=N` en el CLI. `max_output` se comprueba contra el `origsize` del
 header antes de reservar la salida y, en un archivo `-dup`, también contra el
 tamaño final mientras se reconstruye (el `origsize` de un `-dup` es el cuerpo
-deduplicado, no la entrada restaurada). `struct_size` puede ser 0 o el tamaño
+deduplicado, no la entrada restaurada). Con `backend`,
+`min_match` es la coincidencia más corta (menos de 32 = la del backend).
+`struct_size` puede ser 0 o el tamaño
 actual; un tamaño distinto devuelve `OSREP_E_ARG`.
 
 `osrep_compress_file`/`osrep_decompress_file` usan el mismo núcleo que las
@@ -225,7 +230,7 @@ misma forma que `srep_run`:
 ```c
 int osrep_run(int argc, char **argv, intptr_t in_handle,
               intptr_t out_handle, intptr_t err_handle);
-const char *osrep_version(void);   /* "OSREP 0.1.3" */
+const char *osrep_version(void);   /* "OSREP 0.2.0" */
 ```
 
 - `argv[0]` es el nombre del programa ("osrep") y el resto son los
@@ -324,7 +329,7 @@ El plugin toma el bloque sólido, llama a `osrep_compress` y entrega el
 inverso. Lee el bloque entero en memoria (el reader necesita el footer) y
 escribe v6 con `-m3`. `GetMethodProperty` publica `OSREP` y `CreateEncoder`/
 `CreateDecoder` son el coder de un solo stream (`ICompressCoder`); acepta
-`-mmt` con `ICompressSetCoderMt`, pero en 0.1.3 no lo usa: comprime con un
+`-mmt` con `ICompressSetCoderMt`, pero en 0.2.0 no lo usa: comprime con un
 hilo. Los errores se mapean a 7-Zip: datos dañados `S_FALSE` ("Data Error"),
 versión nueva (`OSREP_E_VERSION`) `E_NOTIMPL` ("Unsupported Method"), memoria `E_OUTOFMEMORY`.
 

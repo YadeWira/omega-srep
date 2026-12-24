@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 0.1.3. The library
+**Normative.** This describes the command line of OSREP 0.2.0. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -116,7 +116,7 @@ and `-a` are recognised only when a digit follows the letter.
 | `-t<N>` | 0 | threads: 0 is one per CPU up to 8; more than 64 means 64 |
 | `-mem<N>`, `-mem=<N>` | no limit | memory budget, `-m3`..`-m5`. A bare number is megabytes |
 | `--align=<N>` | 16 | `-m6`: match lengths are multiples of N (1 to 4096) |
-| `--for=<xz\|zstd\|zpaq>` | off | `-m6` tuned for the program that comes after; see below (after 0.1.3) |
+| `--for=<xz\|zstd\|zpaq>` | off | `-m6` tuned for the program that comes after; see below (since 0.2.0) |
 | `--window=<size>` | 64mb, 128mb | the dictionary of that xz, or of that zstd; a bare number is MB |
 | `--seed=<N>` | 0 | number the digest's seed is made from |
 | `-hash-` | | no digest; also `-hash=none` |

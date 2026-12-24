@@ -1,6 +1,6 @@
 # OSREP — rumbo del proyecto
 
-**Revisado el 2026-12-24, con OSREP 0.1.3.** Resume qué está hecho, qué falta
+**Revisado el 2026-12-24, con OSREP 0.2.0.** Resume qué está hecho, qué falta
 para la 1.0.0 y qué tiene que decidir Wira. El plan original del 2026-11-10
 queda resumido al final. Las novedades de cada versión están en
 `docs/release-*.md`.
@@ -18,7 +18,7 @@ Ser mejor que:
 descomprimir, con el mismo corpus y el mismo backend. Los números van con
 fecha y versión en `docs/scoreboard.md`.
 
-## Hecho (0.1.3)
+## Hecho (0.2.0)
 
 - **Formatos:** v6 (`-m0`..`-m5`, `-dup`) y v7 (`-m6`, congelado en 0.0.15).
   Se leen los dos, y también los v6 de los fixtures de Omega SREP 3.0.0.
@@ -42,15 +42,15 @@ fecha y versión en `docs/scoreboard.md`.
   reservar memoria y el trabajo está acotado (`tests/hostile.sh`,
   `tests/fuzz_v6.sh`).
 - **CI** (0.1.3): Linux x86_64, x86 y ARM64, y Windows x64 y x86.
-- **Después de 0.1.3:** método 6 en la API de C (API 3), salidas de la librería
+- **0.2.0:** método 6 en la API de C (API 3), salidas de la librería
   sin archivos a medias, `-i` con el formato real, y pruebas automáticas de
   más de 4 GiB (`tests/big_2gib.sh`). `--for=xz|zstd|zpaq`: `-m6` ajustado al
-  compresor de atrás, con el formato v7.
+  compresor de atrás, con el formato v7, también en las bibliotecas.
 - **OREP:** producto aparte, con sus propias versiones (`docs/orep.md`).
 
 ## Falta para la 1.0.0
 
-- Una versión de prueba, la 0.2.0, con la API 3 y `--for`.
+- Que PArc, ytool y loly prueben la 0.2.0 (API 3 y `--for`).
 - Los puntos abiertos de `spec/format-v6.md` §8.
 
 ## Decisiones de Wira (2026-12-24)

@@ -98,6 +98,21 @@ for f in "$CORPUS"/*; do
 done
 echo "  $n cases"
 
+echo "== OsrepM6ParamsFor == the CLI's --for =="
+for f in "$CORPUS"/*; do
+  name=$(basename "$f")
+  for o in "1 65536 1:--for=xz --window=64kb" "1 0 2:--for=xz" \
+           "2 1048576 4:--for=zstd --window=1mb" "3 0 1:--for=zpaq"; do
+    # shellcheck disable=SC2086
+    "$NAT/osrep" ${o#*:} -hash- "$f" "$TMP/w/f.cli" || fail "cli ${o#*:} $name"
+    for b in "$NAT" "$REF"; do
+      # shellcheck disable=SC2086
+      "$b/osrep_m6_test" for "$f" "$TMP/w/f.api" ${o%%:*} >/dev/null || fail "api ${o#*:} $name"
+      cmp -s "$TMP/w/f.cli" "$TMP/w/f.api" || fail "ParamsFor != ${o#*:}: $name"
+    done
+  done
+done
+
 echo "== threads =="
 # 48 MB, so the search lasts long enough to count its threads
 python3 - "$TMP/w/big.bin" <<'EOF'

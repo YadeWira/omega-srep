@@ -50,6 +50,10 @@ type
     Stride: LongWord;       { 0 = 1 }
     Digest: LongInt;        { -1 = default, 0 = none, 1 = VHASH-128 }
     Align: LongWord;        { method 6: 0 = 16 }
+    { method 6 for a backend (--for): 0 = none, 1 = xz, 2 = zstd, 3 = zpaq.
+      MinMatch under 32 and Align 0 are then the backend's own }
+    Backend: LongInt;
+    WindowMB: LongWord;     { --window: 0 = 64 for xz, 128 for zstd }
   end;
 
 function DefaultOsrepOptions: TOsrepOptions;
@@ -88,6 +92,8 @@ begin
   Result.Stride := 1;
   Result.Digest := 1;
   Result.Align := 0;
+  Result.Backend := 0;
+  Result.WindowMB := 0;
 end;
 
 function DedupChunkerFor(Method: LongInt): TDedupChunker;
@@ -119,11 +125,30 @@ begin
   if Encoding and (Opt.Method = 6) and (Opt.Dedup = 1) then
     raise EOsrepApiError.Create(OsrepEArg,
       'method 6 does not combine with dedup');
+  if (Opt.Backend < 0) or (Opt.Backend > 3) then
+    raise EOsrepApiError.Create(OsrepEUnsupported,
+      Format('backend %d is not implemented (0 to 3)', [Opt.Backend]));
+  if Encoding and (Opt.Backend <> 0) and (Opt.Method <> 6) then
+    raise EOsrepApiError.Create(OsrepEArg, 'backend goes with method 6');
+  if Encoding and (Opt.WindowMB <> 0) and not (Opt.Backend in [1, 2]) then
+    raise EOsrepApiError.Create(OsrepEArg,
+      'window_mb goes with the backends xz and zstd');
   if Opt.Align > 4096 then
     raise EOsrepApiError.Create(OsrepEArg,
       Format('invalid align value %d (up to 4096)', [Opt.Align]));
   if Encoding and (Opt.BlockSize > QWord(High(LongInt))) then
     raise EOsrepApiError.Create(OsrepEArg, 'block size is too large');
+end;
+
+const
+  BackendNames: array[1..3] of string = ('xz', 'zstd', 'zpaq');
+
+{ with a backend, as without one in method 6, under 32 is the default }
+function MinMatchFor(MinMatch: LongWord): LongWord;
+begin
+  Result := MinMatch;
+  if Result < 32 then
+    Result := 0;
 end;
 
 function OptionsToEncoder(const Opt: TOsrepOptions): TEncoderOptions;
@@ -150,6 +175,9 @@ begin
     Result.Seed := SeedFromNumber(Opt.Seed);
   if Opt.Align <> 0 then
     Result.Align := Opt.Align;
+  if Opt.Backend <> 0 then
+    ApplyLongRangeBackend(Result, BackendNames[Opt.Backend],
+      MinMatchFor(Opt.MinMatch), Opt.Align, QWord(Opt.WindowMB) shl 20);
   if Opt.Digest >= 0 then
     Result.UseHash := Opt.Digest <> 0;
 end;

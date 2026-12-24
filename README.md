@@ -18,7 +18,7 @@ archiver. The final compression is a separate stage: a backend such as xz,
 zstd or `zpaq-std`. The code is Free Pascal, with C for the hot loops, and
 its license is MIT.
 
-**Status: 0.1.3 (2026-12-24), a pre-release.** Every 0.x release is a
+**Status: 0.2.0 (2026-12-24), a pre-release.** Every 0.x release is a
 pre-release; 1.0.0 will be the first stable one. Read
 [Known limits](#known-limits) before you use it on data you cannot
 replace.
@@ -64,7 +64,7 @@ each with its date. What changed in each version is in
 | Linux x86 | cross-built, run natively |
 | Linux ARM64 | cross-built, run under qemu |
 | Windows x64 and x86 | cross-built, run on Windows 10 and under Wine; Windows 7 SP1 in early 0.0.x releases |
-| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 0.1.3 has no macOS binary |
+| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 0.2.0 has no macOS binary |
 
 ### Known limits
 
@@ -115,7 +115,7 @@ the same code as the command line:
 
 - `osrep_compress()` and `osrep_decompress()` in memory, and the same with
   files (`osrep_compress_file()`, `osrep_decompress_file()`). They write v6
-  (methods 1 to 5, default `-m3`) or v7 (method 6, after 0.1.3) and read both. For the same options
+  (methods 1 to 5, default `-m3`) or v7 (method 6, since 0.2.0) and read both. For the same options
   the archive is byte for byte the command line's.
 - `osrep_run(argc, argv, in, out, err)`: the whole command line as a
   function, `-m6` included.

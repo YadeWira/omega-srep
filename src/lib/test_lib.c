@@ -147,6 +147,18 @@ static void error_paths(void) {
   rc = osrep_compress("x", 1, &out, &outn, &o);
   check(rc == OSREP_E_ARG, "a negative align is E_ARG", "");
   osrep_options_default(&o);
+  o.backend = OSREP_BACKEND_XZ;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_ARG, "a backend with method 3 is E_ARG", "");
+  o.method = 6;
+  o.backend = 4;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_UNSUPPORTED, "backend 4 is E_UNSUPPORTED", "");
+  o.backend = OSREP_BACKEND_ZPAQ;
+  o.window_mb = 64;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_ARG, "window_mb with zpaq is E_ARG", "");
+  osrep_options_default(&o);
   o.dedup = 2;
   rc = osrep_compress("x", 1, &out, &outn, &o);
   check(rc == OSREP_E_ARG, "dedup 2 is E_ARG", "");
@@ -486,8 +498,9 @@ int main(int argc, char **argv) {
     free(d);
     return 0;
   }
-  /* --emit-m6 min_match align threads in out: method 6, the rest default */
-  if (argc == 7 && strcmp(argv[1], "--emit-m6") == 0) {
+  /* --emit-m6 min_match align threads in out [backend window_mb]: method 6,
+     the rest default */
+  if ((argc == 7 || argc == 9) && strcmp(argv[1], "--emit-m6") == 0) {
     size_t n = 0, zn = 0;
     unsigned char *d = read_file(argv[5], &n);
     osrep_options o;
@@ -499,6 +512,10 @@ int main(int argc, char **argv) {
     if (atoi(argv[2])) o.min_match = atoi(argv[2]);
     o.align = atoi(argv[3]);
     o.threads = atoi(argv[4]);
+    if (argc == 9) {
+      o.backend = atoi(argv[7]);
+      o.window_mb = (uint32_t)atoi(argv[8]);
+    }
     rc = osrep_compress(d, n, &z, &zn, &o);
     if (rc != OSREP_OK || !write_file(argv[6], z, zn)) {
       fprintf(stderr, "test_lib: method 6: %s\n", osrep_last_error());
@@ -565,7 +582,7 @@ int main(int argc, char **argv) {
     check(o.min_match == 4 && o.chain_depth == 16 && o.stride == 1,
           "default match options", "");
     check(o.digest == 1, "default digest", "");
-    check(o.align == 0 && o.reserved[0] == 0 && o.reserved[6] == 0, "reserved is zero", "");
+    check(o.align == 0 && o.reserved[0] == 0 && o.backend == 0 && o.window_mb == 0 && o.reserved[4] == 0, "reserved is zero", "");
   }
 
   roundtrip(NULL, 0, "empty");

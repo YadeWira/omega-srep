@@ -40,7 +40,9 @@ type
     stride: LongInt;
     digest: LongInt;
     align: LongInt;
-    reserved: array[0..6] of LongWord;
+    backend: LongInt;
+    window_mb: LongWord;
+    reserved: array[0..4] of LongWord;
   end;
   {$packrecords default}
   POsrepCOptions = ^TOsrepCOptions;
@@ -172,6 +174,8 @@ begin
   Result.Stride := LongWord(p^.stride);
   Result.Digest := p^.digest;
   Result.Align := LongWord(p^.align);
+  Result.Backend := p^.backend;
+  Result.WindowMB := p^.window_mb;
 end;
 
 procedure osrep_options_default(o: POsrepCOptions); cdecl;

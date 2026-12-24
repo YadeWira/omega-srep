@@ -51,6 +51,11 @@ function DefaultEncoderOptions: TEncoderOptions;
   'zstd' (--long=27) or 'zpaq' (-m1).  False if there are none for it. }
 function SetLongRangeBackend(var Opt: TEncoderOptions;
   const Backend: string): Boolean;
+{ the same with the caller's own values, 0 = the backend's: MinMatch is the
+  shortest match it takes (32 or more), Align that of all the matches,
+  Window the dictionary of xz or zstd in bytes }
+function ApplyLongRangeBackend(var Opt: TEncoderOptions;
+  const Backend: string; MinMatch, Align: LongWord; Window: QWord): Boolean;
 function SeedFromNumber(N: QWord): TBytes;
 procedure EncodeToStream(InStream, OutStream: TStream;
   const Opt: TEncoderOptions; const Meta: TBytes = nil);
@@ -584,6 +589,29 @@ begin
   end
   else
     Result := False;
+end;
+
+function ApplyLongRangeBackend(var Opt: TEncoderOptions;
+  const Backend: string; MinMatch, Align: LongWord; Window: QWord): Boolean;
+begin
+  Result := SetLongRangeBackend(Opt, Backend);
+  if not Result then
+    Exit;
+  if MinMatch > 0 then
+    if (Opt.LrShort > 0) and (MinMatch < Opt.MinMatch) then
+      Opt.LrShort := MinMatch
+    else
+    begin
+      Opt.MinMatch := MinMatch;
+      Opt.LrShort := 0;
+    end;
+  if Align > 0 then
+  begin
+    Opt.Align := Align;
+    Opt.LrShortAlign := Align;
+  end;
+  if Window > 0 then
+    Opt.LrWindow := Window;
 end;
 
 const
