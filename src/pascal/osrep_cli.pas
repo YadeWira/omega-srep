@@ -876,7 +876,11 @@ var
     else
       S := TFileStream.Create(PosArgs[0], fmOpenRead or fmShareDenyWrite);
     try
-      SetLength(Data, SizeInt(S.Size));
+      if S.Size > Int64(High(SizeInt)) then
+        raise EOsrepError.Create(3, Format('-m1, -m2 and -dup hold the whole ' +
+          'input in memory: %d bytes are too many for a %d-bit program (use ' +
+          '-m6 or the 64-bit one)', [S.Size, SizeOf(Pointer) * 8]));
+      SetLength(Data, MemLen(S.Size));
       if Length(Data) > 0 then
         StreamReadAll(S, @Data[0], QWord(Length(Data)));
     finally

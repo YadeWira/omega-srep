@@ -96,6 +96,10 @@ function GetU32LE(const Buf: TBytes; Offset: SizeInt): LongWord;
 function GetU64LE(const Buf: TBytes; Offset: SizeInt): QWord;
 procedure PutU32LE(var Buf: array of Byte; Offset: SizeInt; Value: LongWord);
 procedure PutU64LE(var Buf: array of Byte; Offset: SizeInt; Value: QWord);
+{ Count as an array length.  SizeInt(Count) keeps only the low 32 bits in a
+  32-bit build, without an error; this raises when the memory cannot be
+  addressed.  Use it for any length that comes from a 64-bit size. }
+function MemLen(Count: QWord): SizeInt;
 { TStream.ReadBuffer and WriteBuffer take a LongInt: a count of 2 GiB or more
   turns negative there and moves nothing, without an error.  These take the
   whole count, in pieces; use them for any count that is not a small
@@ -140,6 +144,15 @@ procedure PutU64LE(var Buf: array of Byte; Offset: SizeInt; Value: QWord);
 begin
   PutU32LE(Buf, Offset, LongWord(Value and QWord($FFFFFFFF)));
   PutU32LE(Buf, Offset + 4, LongWord(Value shr 32));
+end;
+
+function MemLen(Count: QWord): SizeInt;
+begin
+  if Count > QWord(High(SizeInt)) then
+    raise EOsrepError.Create(3, Format('this needs %d bytes in memory at ' +
+      'once, more than a %d-bit program can have',
+      [Count, SizeOf(Pointer) * 8]));
+  Result := SizeInt(Count);
 end;
 
 const

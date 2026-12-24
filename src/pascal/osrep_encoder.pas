@@ -827,7 +827,7 @@ begin
         @Prev[0], @Matches[0], SizeUInt(Length(Matches)));
       if Count = High(SizeUInt) then
         raise EOsrepError.Create(2, 'match finder capacity is too small');
-      SetLength(Matches, SizeInt(Count));
+      SetLength(Matches, MemLen(Count));
     end;
 {$endif}
   end;
@@ -1004,7 +1004,7 @@ begin
     begin
       Need := Len div Step + 1;
       if QWord(Length(M)) < Need then
-        SetLength(M, SizeInt(Need));
+        SetLength(M, MemLen(Need));
       MCount := OsrepLrIndex(Data, Len, Win, Step, @M[0]);
     end
     else
@@ -1107,7 +1107,7 @@ var
       else
       begin
         if QWord(Length(Job.Own)) < Job.Len then
-          SetLength(Job.Own, SizeInt(Piece + Win));
+          SetLength(Job.Own, MemLen(Piece + Win));
         InStream.Position := Int64(Job.Lo);
         InStream.ReadBuffer(Job.Own[0], SizeInt(Job.Len));
         Job.Data := @Job.Own[0];
@@ -1223,12 +1223,12 @@ begin
   { native buckets: 6 u32 (16-bit tags, osrep_lr.c); the reference keeps
     two u32 per entry }
 {$ifndef OSREP_NO_NATIVE}
-  SetLength(Table, SizeInt((QWord(1) shl TBits) * 6));
+  SetLength(Table, MemLen((QWord(1) shl TBits) * 6));
 {$else}
-  SetLength(Table, SizeInt((QWord(1) shl TBits) * 8));
+  SetLength(Table, MemLen((QWord(1) shl TBits) * 8));
 {$endif}
   FillChar(Table[0], Length(Table) * SizeOf(LongWord), 0);
-  SetLength(Filter, SizeInt((QWord(1) shl FBits) div 8));
+  SetLength(Filter, MemLen((QWord(1) shl FBits) div 8));
   FillChar(Filter[0], Length(Filter), 0);
   Coll.Stream := InStream;
   Coll.Matches := nil;
@@ -1268,7 +1268,7 @@ begin
     if BufCap = 0 then
     begin
       { an input no larger than the buffer is cheaper to hold whole }
-      SetLength(Buf, SizeInt(InSize));
+      SetLength(Buf, MemLen(InSize));
       InStream.Position := 0;
       StreamReadAll(InStream, @Buf[0], InSize);
       Params.Mem := @Buf[0];
@@ -1277,12 +1277,12 @@ begin
     begin
       if BufCap < 8 * (QWord(Win) + 1) then
         BufCap := 8 * (QWord(Win) + 1);
-      SetLength(Buf, SizeInt(BufCap));
+      SetLength(Buf, MemLen(BufCap));
       Params.Buf := @Buf[0];
       Params.BufCap := BufCap;
     end;
   end;
-  SetLength(State, SizeInt(OsrepLrStateSize));
+  SetLength(State, MemLen(OsrepLrStateSize));
   R := OsrepLrBegin(@State[0], @Params);
   if R < 0 then
     raise EOsrepError.Create(2, '-m6: long-range finder failed (' +
@@ -1369,11 +1369,11 @@ begin
         Jobs[S][J].Free;
   end;
 {$else}
-  SetLength(All, SizeInt(InSize));
+  SetLength(All, MemLen(InSize));
   InStream.Position := 0;
   StreamReadAll(InStream, @All[0], InSize);
   Need := InSize div MinLen + 16;
-  SetLength(Coll.Matches, SizeInt(Need));
+  SetLength(Coll.Matches, MemLen(Need));
   Count := OsrepLrFind(@All[0], InSize, MinLen, Win, Step, Align,
     @Table[0], TBits, @Filter[0], FBits, @Coll.Matches[0], SizeUInt(Need));
   if Count = High(SizeUInt) then
@@ -1477,9 +1477,9 @@ begin
   if BlockCountQ > 0 then
   begin
     if BSize > InSize then
-      SetLength(Block, SizeInt(InSize))
+      SetLength(Block, MemLen(InSize))
     else
-      SetLength(Block, SizeInt(BSize));
+      SetLength(Block, MemLen(BSize));
     SetLength(LitBuf, Length(Block));
   end;
   BlocksCrc := 0;
@@ -1700,7 +1700,7 @@ begin
       BlockLenQ := BSize;
       if BlockStartQ + BlockLenQ > InSize then
         BlockLenQ := InSize - BlockStartQ;
-      SetLength(Data, SizeInt(BlockLenQ));
+      SetLength(Data, MemLen(BlockLenQ));
       if BlockLenQ > 0 then
         InStream.ReadBuffer(Data[0], SizeInt(BlockLenQ));
       Jobs[J] := TEncodeJob.Create;

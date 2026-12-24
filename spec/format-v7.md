@@ -101,8 +101,8 @@ exactly `original_size`. OSREP checks both first.
 
 The decoder knows every match before the first block. Of the data already
 written it keeps only the pages (4 KiB; larger for outputs over 16 GiB) that
-a match still has to read: page `k` is kept until the largest `dst + length`
-of the matches whose source touches it. The current block is decoded in its
+a match still has to read: page `k` is kept until the output has passed the
+last byte that a match copies from it. The current block is decoded in its
 own buffer. The table is not kept: it is read from the archive through one
 64 KiB cursor per column. So the memory is:
 

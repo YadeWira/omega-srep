@@ -821,7 +821,7 @@ begin
   begin
     if FHeader.OriginalSize > QWord(High(SizeInt)) then
       DataError('original size does not fit in memory');
-    SetLength(Data, SizeInt(FHeader.OriginalSize));
+    SetLength(Data, MemLen(FHeader.OriginalSize));
   end;
 
   { pages: 4 KiB, larger for huge inputs so the arrays stay small }
@@ -855,9 +855,17 @@ begin
       E := It.Dst + It.Len;
       PgA := SizeInt(It.Src shr PageShift);
       PgB := SizeInt((It.Src + It.Len - 1) shr PageShift);
+      { the match reads page Pg for the last time when the output reaches
+        the byte copied from the page's end; only its last page is needed to
+        the end of the match (a long run would keep everything it wrote) }
       for Pg := PgA to PgB do
-        if PageRel[Pg] < E then
-          PageRel[Pg] := E;
+      begin
+        P := E;
+        if Pg < PgB then
+          P := It.Dst + (QWord(Pg) + 1) shl PageShift - It.Src;
+        if PageRel[Pg] < P then
+          PageRel[Pg] := P;
+      end;
       It.Next;
     end;
   finally
@@ -900,7 +908,7 @@ begin
       leaves the heap holding more); the digest and literals are read
       straight into place through Lit, without a payload buffer }
     if Target = nil then
-      SetLength(Blk, SizeInt(MaxOrig));
+      SetLength(Blk, MemLen(MaxOrig));
     SetLength(Digest, FHeader.HashSize);
     for I := 1 to FHeader.BlockCount do
     begin
@@ -1019,7 +1027,7 @@ begin
       if (Target <> nil) and (FHeader.HashSize > 0) then
       begin
         { the digest functions take a TBytes }
-        SetLength(Tmp, SizeInt(BH.OrigSize));
+        SetLength(Tmp, MemLen(BH.OrigSize));
         if BH.OrigSize > 0 then
           Move(BlkP[0], Tmp[0], BH.OrigSize);
         if not VerifyBlockDigest(FHeader.HashId, FSeed, Tmp, 0,
@@ -1108,7 +1116,7 @@ begin
     DataError('dup meta is too short');
   if QWord(FFooter.MetaSize) > QWord(High(SizeInt)) then
     DataError('dup meta is too large');
-  SetLength(Meta, SizeInt(FFooter.MetaSize));
+  SetLength(Meta, MemLen(FFooter.MetaSize));
   FStream.Position := Int64(FFooter.MetaOffset);
   ReadExact(FStream, Meta[0], Length(Meta), 'dup meta');
 end;
@@ -1232,7 +1240,7 @@ var
     if BodyFile <> nil then
     begin
       if QWord(Length(ChunkBuf)) < QWord(Len) then
-        SetLength(ChunkBuf, SizeInt(Len));
+        SetLength(ChunkBuf, MemLen(Len));
       BodyFile.Position := Int64(Off);
       StreamReadAll(BodyFile, @ChunkBuf[0], Len);
       if OutStream <> nil then
@@ -1267,11 +1275,11 @@ begin
   begin
     if Total > QWord(High(SizeInt)) then
       DataError('dup output does not fit in memory');
-    SetLength(Output, SizeInt(Total));
+    SetLength(Output, MemLen(Total));
   end;
 
-  SetLength(UniqueOff, SizeInt(UniqueCount));
-  SetLength(UniqueLen, SizeInt(UniqueCount));
+  SetLength(UniqueOff, MemLen(UniqueCount));
+  SetLength(UniqueLen, MemLen(UniqueCount));
   Pos := 24;
   MetaEnd := Length(Meta) - 4;
   BodyPos := 0;
@@ -1573,7 +1581,7 @@ begin
     begin
       { the digest and the records; the literals are not read here }
       BH.LiteralBytes := 0;
-      SetLength(Records, SizeInt(PayloadLen - GetU32LE(Buf, 0)));
+      SetLength(Records, MemLen(PayloadLen - GetU32LE(Buf, 0)));
       ReadExact(FStream, Records[0], Length(Records),
         Format('block %d payload', [I]));
       if not ParseBlockRecordsInto(BH, Records, BlockStart, False,
@@ -1678,7 +1686,7 @@ begin
   begin
     if FHeader.OriginalSize > QWord(High(SizeInt)) then
       DataError('original size does not fit in memory');
-    SetLength(Data, SizeInt(FHeader.OriginalSize));
+    SetLength(Data, MemLen(FHeader.OriginalSize));
   end;
   FBlocksCrc := 0;
   FSumOrig := 0;
@@ -1712,7 +1720,7 @@ begin
       DataError(Format('block %d: payload past end of block area', [I]));
     if PayloadLen > QWord(High(SizeInt)) then
       DataError(Format('block %d: payload is too large', [I]));
-    SetLength(Payload, SizeInt(PayloadLen));
+    SetLength(Payload, MemLen(PayloadLen));
     if PayloadLen > 0 then
       ReadExact(FStream, Payload[0], SizeInt(PayloadLen),
         Format('block %d payload', [I]));
@@ -1816,7 +1824,7 @@ begin
   begin
     if FHeader.OriginalSize > QWord(High(SizeInt)) then
       DataError('original size does not fit in memory');
-    SetLength(Data, SizeInt(FHeader.OriginalSize));
+    SetLength(Data, MemLen(FHeader.OriginalSize));
   end;
 
   FBlocksCrc := 0;
@@ -1856,7 +1864,7 @@ begin
         DataError(Format('block %d: payload past end of block area', [I]));
       if PayloadLen > QWord(High(SizeInt)) then
         DataError(Format('block %d: payload is too large', [I]));
-      SetLength(Payload, SizeInt(PayloadLen));
+      SetLength(Payload, MemLen(PayloadLen));
       if PayloadLen > 0 then
         ReadExact(FStream, Payload[0], SizeInt(PayloadLen),
           Format('block %d payload', [I]));
@@ -1876,7 +1884,7 @@ begin
 
       { Grow the window by exactly this block and produce its bytes. }
       CheckMem(WinLen + QWord(BH.OrigSize) + QWord(Length(Payload)));
-      SetLength(Win, SizeInt(WinLen + QWord(BH.OrigSize)));
+      SetLength(Win, MemLen(WinLen + QWord(BH.OrigSize)));
 
       { Active: the matches that start at or before the position and did not
         end yet, by destination; it goes on from block to block }
@@ -1976,7 +1984,7 @@ begin
         CompactWindow;
         SinceCompact := 0;
         if QWord(Length(Win)) > WinLen then
-          SetLength(Win, SizeInt(WinLen));
+          SetLength(Win, MemLen(WinLen));
       end;
 
       Inc(FSumOrig, QWord(BH.OrigSize));
@@ -2095,7 +2103,7 @@ begin
       DataError(Format('block %d: payload past end of block area', [I]));
     if PayloadLen > QWord(High(SizeInt)) then
       DataError(Format('block %d: payload is too large', [I]));
-    SetLength(Payload, SizeInt(PayloadLen));
+    SetLength(Payload, MemLen(PayloadLen));
     if PayloadLen > 0 then
       ReadExact(FStream, Payload[0], SizeInt(PayloadLen),
         Format('block %d payload', [I]));

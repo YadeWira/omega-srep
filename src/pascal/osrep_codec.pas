@@ -171,7 +171,7 @@ begin
     EncodeToStream(InStream, OutStream, EncOpt, Meta);
     if OutStream.Size > Int64(High(SizeInt)) then
       raise EOsrepApiError.Create(OsrepEMemory, 'output does not fit in memory');
-    SetLength(Result, SizeInt(OutStream.Size));
+    SetLength(Result, MemLen(OutStream.Size));
     if OutStream.Size > 0 then
     begin
       OutStream.Position := 0;
@@ -248,7 +248,7 @@ begin
     try
       if InStream.Size > Int64(High(SizeInt)) then
         raise EOsrepApiError.Create(OsrepEMemory, 'input is too large');
-      SetLength(Data, SizeInt(InStream.Size));
+      SetLength(Data, MemLen(InStream.Size));
       if Length(Data) > 0 then
         StreamReadAll(InStream, @Data[0], QWord(Length(Data)));
     finally
