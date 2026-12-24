@@ -5,7 +5,7 @@
 
 | format | magic | written by | spec |
 |---|---|---|---|
-| v6 | `OSR6` | `-m0`..`-m5`, `-dup`, and `libosrep`'s `osrep_compress*()` | this file and `payload.md` |
+| v6 | `OSR6` | `-m0`..`-m5`, `-dup`, and `libosrep`'s `osrep_compress*()` with methods 1 to 5 | this file and `payload.md` |
 | v7 | `OSR7` | `-m6`, the default of the command line | `format-v7.md` |
 
 Every reader in OSREP reads both, except the embeddable `-m6` unit

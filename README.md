@@ -114,7 +114,7 @@ the same code as the command line:
 
 - `osrep_compress()` and `osrep_decompress()` in memory, and the same with
   files (`osrep_compress_file()`, `osrep_decompress_file()`). They write v6
-  (methods 1 to 5, default `-m3`) and read v6 and v7. For the same options
+  (methods 1 to 5, default `-m3`) or v7 (method 6, after 0.1.3) and read both. For the same options
   the archive is byte for byte the command line's.
 - `osrep_run(argc, argv, in, out, err)`: the whole command line as a
   function, `-m6` included.
