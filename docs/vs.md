@@ -2,9 +2,9 @@
 
 > **Medición histórica: 2026-11-10/11, OSREP 0.0.11 a 0.0.14, antes de
 > `-m6`.** No describe el OSREP actual: desde 0.0.15 el default es `-m6`
-> (formato v7), que busca en toda la entrada. Nada de esto se volvió a medir
-> con 0.1.1. La comparación con `-m6` está en `docs/scoreboard.md`
-> (2026-11-15 y 2026-11-26). Solo la
+> (formato v7), que busca en toda la entrada. La medición actual, con `-m6`, SREP
+> 4.01 y Omega 3.0.0, está al principio de `docs/benchmarks.md` (2026-12-24); la
+> del scoreboard, en `docs/scoreboard.md`. Solo la
 > [matriz de funciones](#matriz-de-funciones) está al día (0.1.1).
 
 **Fecha: 2026-11-10.** OSREP 0.0.11 (0.0.12 y 0.0.14 donde se indica), SREP

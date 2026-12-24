@@ -63,6 +63,25 @@ Filtros de código: silesia -2,2 % con xz y -3,4 % con zstd, pero hasta +16,2 %
 en una mezcla de imágenes con la selección actual. Por eso irían apagados por
 defecto y solo para código.
 
+### Lo que ya se consigue sin formato nuevo
+
+El estudio de elección de coincidencias (2026-12-24, un solo agente) encontró
+que una **búsqueda en dos niveles** da parte de la ganancia escribiendo v7:
+largo mínimo 512 cerca, y 32 más allá de la ventana del compresor de atrás.
+Tamaños finales con `xz -9` (diccionario de 64 MiB):
+
+| datos | `-m6` | dos niveles (v7) | parches con control (v8) |
+|---|---:|---:|---:|
+| node, 2 versiones | 39.564.112 | 34.465.792 (-12,9 %) | 30.962.968 (-21,7 %) |
+| chrome, 2 versiones | 103.278.344 | 88.245.756 (-14,6 %) | 73.597.164 (-28,7 %) |
+| silesia | 48.715.840 | 48.702.640 (-0,03 %) | -0,46 % |
+
+Si `xz` tiene un diccionario que abarca todo el archivo, los parches dan menos:
+-6,4 % en node y -8,2 % en chrome, frente a la mejor alternativa.
+
+Orden propuesto: primero los dos niveles, como ajuste de `-m6` según el
+compresor de atrás; después el v8.
+
 ## Costo
 
 - Comprimir: entre 3,4 y 6,5 veces la CPU de `-m6`, y unos 470 MB en el

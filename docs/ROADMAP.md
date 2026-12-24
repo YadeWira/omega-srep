@@ -49,10 +49,10 @@ fecha y versión en `docs/scoreboard.md`.
 
 ## Falta para la 1.0.0
 
-- El formato v8, si Wira aprueba el diseño. Los lectores siguen leyendo v6 y
-  v7.
-- Volver a medir: `docs/benchmarks.md` y `docs/vs.md` son del 2026-11-10 y
-  2026-11-11, anteriores a `-m6`.
+- Búsqueda en dos niveles para `-m6`, según el compresor de atrás. Escribe v7
+  (`docs/format-v8-draft.md`, "Lo que ya se consigue sin formato nuevo").
+- El formato v8, si Wira aprueba el diseño (`docs/format-v8-draft.md`) y decide
+  que la 1.0.0 lo espere. Los lectores siguen leyendo v6 y v7.
 
 ## Decisiones pendientes de Wira
 

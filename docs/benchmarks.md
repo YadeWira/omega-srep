@@ -1,4 +1,63 @@
-# Benchmarks — línea base vs SREP y Omega SREP
+# Benchmarks — OSREP frente a SREP y Omega SREP
+
+## Medición actual (2026-12-24)
+
+OSREP del commit `fc1c479` (0.1.3 más la API 3), SREP 4.01 y Omega SREP 3.0.0.
+Xeon E5-2697A v4 **sin turbo**, Linux x86_64, carga de 7 a 10 de otros procesos.
+Hilos por defecto de cada programa. Cada fila es la mejor de 3 corridas en
+tiempo de pared, con la memoria (RSS) de esa corrida, y todas pasaron la ida y
+vuelta con `cmp`. La columna `xz` es el tamaño después de `xz -9 -T1`: es la que
+importa, porque estos programas van delante de un compresor.
+
+| archivo | programa | salida | con `xz -9` | comprimir (s) | MB | descomprimir (s) | MB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **real64.bin** | sin preprocesar | | 30.398.360 | | | | |
+| real64.bin | OSREP `-m6` | 56.661.558 | 30.375.244 | 0,41 | 72 | 0,10 | 11 |
+| real64.bin | OSREP `-m3` | 39.551.315 | 34.655.144 | 1,20 | 640 | 1,34 | 47 |
+| real64.bin | OSREP `-m5` | 38.083.480 | 33.952.136 | 1,32 | 640 | 1,20 | 43 |
+| real64.bin | SREP 4.01 `-m3f` | 58.333.072 | 30.386.460 | 0,26 | 21 | 0,08 | 19 |
+| real64.bin | SREP 4.01 `-m5f` | 56.695.344 | 30.381.084 | 0,32 | 21 | 0,08 | 18 |
+| real64.bin | Omega 3.0.0 `-m3` | 58.291.120 | 30.393.520 | 0,62 | 21 | 0,29 | 28 |
+| real64.bin | Omega 3.0.0 `-m5` | 56.642.607 | 30.381.916 | 0,69 | 22 | 0,29 | 27 |
+| **versions.tar** | sin preprocesar | | 4.719.916 | | | | |
+| versions.tar | OSREP `-m6` | 28.085.686 | 4.681.952 | 0,51 | 24 | 0,24 | 51 |
+| versions.tar | OSREP `-m3` | 44.049.943 | 12.793.568 | 1,51 | 640 | 3,83 | 54 |
+| versions.tar | OSREP `-m5` | 39.839.765 | 12.169.884 | 2,70 | 640 | 3,44 | 41 |
+| versions.tar | SREP 4.01 `-m3f` | 29.898.944 | 4.700.724 | 0,25 | 24 | 0,19 | 51 |
+| versions.tar | SREP 4.01 `-m5f` | 28.341.733 | 4.701.884 | 0,37 | 26 | 0,19 | 51 |
+| versions.tar | Omega 3.0.0 `-m3` | 29.862.001 | 4.698.512 | 0,81 | 26 | 0,36 | 94 |
+| versions.tar | Omega 3.0.0 `-m5` | 28.296.128 | 4.697.580 | 0,93 | 27 | 0,36 | 127 |
+| **silesia.tar** | sin preprocesar | | 48.754.028 | | | | |
+| silesia.tar | OSREP `-m6` | 200.555.172 | 48.707.612 | 1,05 | 43 | 0,28 | 16 |
+| silesia.tar | OSREP `-m3` | 98.820.980 | 76.319.780 | 3,78 | 690 | 7,12 | 87 |
+| silesia.tar | OSREP `-m5` | 90.413.253 | 72.072.012 | 6,99 | 641 | 6,43 | 79 |
+| silesia.tar | SREP 4.01 `-m3f` | 204.942.200 | 48.768.432 | 0,79 | 30 | 0,23 | 18 |
+| silesia.tar | SREP 4.01 `-m5f` | 200.627.479 | 48.975.072 | 0,91 | 31 | 0,23 | 20 |
+| silesia.tar | Omega 3.0.0 `-m3` | 204.875.508 | 48.852.836 | 1,96 | 30 | 0,91 | 41 |
+| silesia.tar | Omega 3.0.0 `-m5` | 200.528.467 | 48.991.224 | 2,15 | 31 | 0,92 | 41 |
+| **zpaqstd-history.tar** | sin preprocesar | | 5.469.472 | | | | |
+| zpaqstd-history.tar | OSREP `-m6` | 33.442.922 | 5.402.564 | 0,83 | 33 | 0,36 | 60 |
+| zpaqstd-history.tar | OSREP `-m3` | 79.337.790 | 25.116.552 | 2,67 | 642 | 6,80 | 53 |
+| zpaqstd-history.tar | OSREP `-m5` | 71.781.062 | 24.306.000 | 5,26 | 642 | 6,06 | 53 |
+| zpaqstd-history.tar | SREP 4.01 `-m3f` | 37.944.396 | 5.447.448 | 0,49 | 33 | 0,37 | 56 |
+| zpaqstd-history.tar | SREP 4.01 `-m5f` | 34.099.680 | 5.436.944 | 0,79 | 36 | 0,35 | 57 |
+| zpaqstd-history.tar | Omega 3.0.0 `-m3` | 37.850.722 | 5.448.024 | 1,55 | 34 | 0,56 | 119 |
+| zpaqstd-history.tar | Omega 3.0.0 `-m5` | 33.988.901 | 5.435.456 | 1,92 | 36 | 0,55 | 119 |
+
+- **`-m6` da el menor tamaño final de los tres programas en los cuatro
+  archivos**, por poco: hasta 0,8 % menos que SREP y Omega. Frente a
+  `xz` sin preprocesar gana entre 0,08 % y 1,2 %. Con más repeticiones lejanas
+  la diferencia crece (`scoreboard.md`).
+- **`-m3` y `-m5` dejan la salida más chica, pero empeoran mucho lo que da
+  `xz`.** Solo sirven sin compresor detrás.
+- **SREP comprime más rápido en los cuatro**, y con 3 a 6 veces menos CPU:
+  `-m6` reparte su trabajo entre varios hilos. Omega es más lento que `-m6`.
+- **Memoria:** `-m6` usa lo mismo que SREP en versions y zpaqstd-history, y más
+  en silesia (43 contra 31 MB) y real64 (72 contra 21 MB).
+- **Descomprimir:** SREP y `-m6` están cerca.
+- Estos tiempos no se comparan con los de abajo, que son con turbo.
+
+# Línea base histórica (2026-11-10)
 
 > **Mediciones históricas: 2026-11-10/11, OSREP 0.0.2 a 0.0.14, antes de
 > `-m6`.** No describen el default actual: desde 0.0.15 es `-m6` (formato
