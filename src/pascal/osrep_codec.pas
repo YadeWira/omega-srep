@@ -64,6 +64,9 @@ procedure OsrepDecompressFile(const InPath, OutPath: string;
 
 implementation
 
+uses
+  osrep_tempfile;
+
 constructor EOsrepApiError.Create(ACode: Integer; const AMsg: string);
 begin
   inherited Create(AMsg);
@@ -150,7 +153,7 @@ var
 begin
   OsrepCheckOptions(Opt, True);
   EncOpt := OptionsToEncoder(Opt);
-  InStream := TMemoryStream.Create;
+  InStream := nil;
   OutStream := TMemoryStream.Create;
   try
     if (Opt.Dedup = 1) or (Opt.Method in [1, 2]) then
@@ -164,9 +167,7 @@ begin
       Work := Data;
       Meta := nil;
     end;
-    if Length(Work) > 0 then
-      InStream.WriteBuffer(Work[0], Length(Work));
-    InStream.Position := 0;
+    InStream := TBytesStream.Create(Work);   { reads Work itself, no copy }
     EncodeToStream(InStream, OutStream, EncOpt, Meta);
     if OutStream.Size > Int64(High(SizeInt)) then
       raise EOsrepApiError.Create(OsrepEMemory, 'output does not fit in memory');
@@ -174,7 +175,7 @@ begin
     if OutStream.Size > 0 then
     begin
       OutStream.Position := 0;
-      OutStream.ReadBuffer(Result[0], SizeInt(OutStream.Size));
+      StreamReadAll(OutStream, @Result[0], QWord(OutStream.Size));
     end;
   finally
     OutStream.Free;
@@ -196,11 +197,8 @@ begin
     raise EOsrepApiError.Create(OsrepEVersion,
       Format('archive version %d is newer than %d',
         [Data[4], OsrepVersion]));
-  InStream := TMemoryStream.Create;
+  InStream := TBytesStream.Create(Data);
   try
-    if Length(Data) > 0 then
-      InStream.WriteBuffer(Data[0], Length(Data));
-    InStream.Position := 0;
     Reader := TArchiveReader.CreateFromStream(InStream, False);
     try
       Reader.MaxOutput := Opt.MaxOutput;
@@ -218,6 +216,14 @@ begin
   end;
 end;
 
+{ writing the output would destroy the input }
+procedure CheckNotSameFile(const InPath, OutPath: string);
+begin
+  if SameExistingFile(InPath, OutPath) then
+    raise EOsrepApiError.Create(OsrepEIo,
+      'the output is the input file itself: ' + OutPath);
+end;
+
 procedure OsrepCompressFile(const InPath, OutPath: string;
   const Opt: TOsrepOptions);
 var
@@ -228,6 +234,7 @@ var
   BodyStream: TMemoryStream;
 begin
   OsrepCheckOptions(Opt, True);
+  CheckNotSameFile(InPath, OutPath);
   EncOpt := OptionsToEncoder(Opt);
   if (Opt.Dedup = 1) or (Opt.Method in [1, 2]) then
   begin
@@ -243,16 +250,14 @@ begin
         raise EOsrepApiError.Create(OsrepEMemory, 'input is too large');
       SetLength(Data, SizeInt(InStream.Size));
       if Length(Data) > 0 then
-        InStream.ReadBuffer(Data[0], Length(Data));
+        StreamReadAll(InStream, @Data[0], QWord(Length(Data)));
     finally
       InStream.Free;
     end;
     BuildDedup(Data, DedupChunkerFor(Opt.Method), Dedup);
-    BodyStream := TMemoryStream.Create;
+    Data := nil;
+    BodyStream := TBytesStream.Create(Dedup.Body);
     try
-      if Length(Dedup.Body) > 0 then
-        BodyStream.WriteBuffer(Dedup.Body[0], Length(Dedup.Body));
-      BodyStream.Position := 0;
       try
         OutStream := TFileStream.Create(OutPath, fmCreate);
       except
@@ -303,6 +308,7 @@ var
   Info: TArchiveInfo;
 begin
   OsrepCheckOptions(Opt, False);
+  CheckNotSameFile(InPath, OutPath);
   Reader := TArchiveReader.Create(InPath);
   try
     Reader.MaxOutput := Opt.MaxOutput;

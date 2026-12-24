@@ -38,6 +38,7 @@ type
     FSize: Int64;
     FMaxOutput: QWord;
     FMemLimit: QWord;
+    FTempDir: string;
     FHeader: TArchiveHeader;
     FFooter: TArchiveFooter;
     FSeed: TBytes;
@@ -94,9 +95,15 @@ type
       may not need more: a v7 archive is refused before anything is
       written, a v6 one when its window or block would pass it }
     property MemLimit: QWord read FMemLimit write FMemLimit;
+    { where DecodeToStream puts the body of a large -dup archive while it
+      restores it ('' = the system's temporary directory) }
+    property TempDir: string read FTempDir write FTempDir;
   end;
 
 implementation
+
+uses
+  osrep_tempfile;
 
 const
   { Above this body size the CLI restores -dup from a temporary file instead
@@ -938,7 +945,7 @@ begin
       if (BH.OrigSize > 0) and (Target = nil) then
       begin
         if OutStream <> nil then
-          OutStream.WriteBuffer(Blk[0], BH.OrigSize)
+          StreamWriteAll(OutStream, @Blk[0], BH.OrigSize)
         else
           Move(Blk[0], Data[SizeInt(BlockStart)], BH.OrigSize);
       end;
@@ -1134,14 +1141,14 @@ var
       if QWord(Length(ChunkBuf)) < QWord(Len) then
         SetLength(ChunkBuf, SizeInt(Len));
       BodyFile.Position := Int64(Off);
-      BodyFile.ReadBuffer(ChunkBuf[0], Len);
+      StreamReadAll(BodyFile, @ChunkBuf[0], Len);
       if OutStream <> nil then
-        OutStream.WriteBuffer(ChunkBuf[0], Len)
+        StreamWriteAll(OutStream, @ChunkBuf[0], Len)
       else
         Move(ChunkBuf[0], Output[SizeInt(OutPos)], Len);
     end
     else if OutStream <> nil then
-      OutStream.WriteBuffer(Body[SizeInt(Off)], Len)
+      StreamWriteAll(OutStream, @Body[SizeInt(Off)], Len)
     else
       Move(Body[SizeInt(Off)], Output[SizeInt(OutPos)], Len);
     Inc(OutPos, QWord(Len));
@@ -1544,7 +1551,7 @@ var
     if N > 0 then
     begin
       if OutStream <> nil then
-        OutStream.WriteBuffer(OutBytes[0], N)
+        StreamWriteAll(OutStream, @OutBytes[0], N)
       else
         Move(OutBytes[0], Data[SizeInt(BlockStart)], N);
     end;
@@ -1862,7 +1869,7 @@ begin
       if BH.OrigSize > 0 then
       begin
         if OutStream <> nil then
-          OutStream.WriteBuffer(Win[SizeInt(WinLen)], BH.OrigSize)
+          StreamWriteAll(OutStream, @Win[SizeInt(WinLen)], BH.OrigSize)
         else
           Move(Win[SizeInt(WinLen)], Data[SizeInt(BlockStart)], BH.OrigSize);
       end;
@@ -2075,8 +2082,7 @@ end;
 procedure TArchiveReader.DecodeToStream(OutStream: TStream);
 var
   Body, Dummy: TBytes;
-  BodyFile: TFileStream;
-  TempName: string;
+  BodyFile: TStream;
   AllLocal: Boolean;
 begin
   LoadHeaderFooter;
@@ -2098,19 +2104,13 @@ begin
   { Large dup bodies are restored from a temporary file, so the body does not
     stay in RAM; a body that cannot be created falls back to memory. }
   BodyFile := nil;
-  TempName := '';
   if FHeader.OriginalSize > OsrepDupBodyMemoryLimit then
   begin
     try
-      TempName := GetTempFileName(GetTempDir, 'osr');
-      BodyFile := TFileStream.Create(TempName, fmCreate);
+      { private to this run: a shared name let two runs mix their bodies }
+      BodyFile := OsrepCreateTempStream(FTempDir);
     except
-      if BodyFile <> nil then
-        FreeAndNil(BodyFile);
-      if TempName <> '' then
-        DeleteFile(TempName);
       BodyFile := nil;
-      TempName := '';
     end;
   end;
 
@@ -2132,12 +2132,7 @@ begin
       RestoreDupToStream(Body, OutStream);
     end;
   finally
-    if BodyFile <> nil then
-    begin
-      BodyFile.Free;
-      if TempName <> '' then
-        DeleteFile(TempName);
-    end;
+    BodyFile.Free;
   end;
 end;
 

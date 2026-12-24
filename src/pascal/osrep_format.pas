@@ -25,7 +25,7 @@ const
   OsrepVersionV7        = 7;
 
   { the product version, not the format version }
-  OsrepProductVersion   = '0.1.1';
+  OsrepProductVersion   = '0.1.2';
   OsrepProductDate      = '2026-12-24';
 
   OsrepHeaderSize       = 28;
@@ -92,6 +92,12 @@ function GetU32LE(const Buf: TBytes; Offset: SizeInt): LongWord;
 function GetU64LE(const Buf: TBytes; Offset: SizeInt): QWord;
 procedure PutU32LE(var Buf: array of Byte; Offset: SizeInt; Value: LongWord);
 procedure PutU64LE(var Buf: array of Byte; Offset: SizeInt; Value: QWord);
+{ TStream.ReadBuffer and WriteBuffer take a LongInt: a count of 2 GiB or more
+  turns negative there and moves nothing, without an error.  These take the
+  whole count, in pieces; use them for any count that is not a small
+  constant. }
+procedure StreamReadAll(Stream: TStream; P: Pointer; Count: QWord);
+procedure StreamWriteAll(Stream: TStream; P: Pointer; Count: QWord);
 procedure ReadExact(Stream: TStream; var Buf; Count: SizeInt; const What: string);
 function SeedSizeFor(HashId, HashSize: Byte; out SeedSize: SizeInt): Boolean;
 procedure DataError(const Msg: string);
@@ -132,12 +138,45 @@ begin
   PutU32LE(Buf, Offset + 4, LongWord(Value shr 32));
 end;
 
+const
+  StreamPiece = QWord(1) shl 30;
+
+procedure StreamReadAll(Stream: TStream; P: Pointer; Count: QWord);
+var
+  N: LongInt;
+begin
+  while Count > 0 do
+  begin
+    N := LongInt(StreamPiece);
+    if Count < StreamPiece then
+      N := LongInt(Count);
+    Stream.ReadBuffer(P^, N);
+    Inc(PByte(P), N);
+    Dec(Count, QWord(N));
+  end;
+end;
+
+procedure StreamWriteAll(Stream: TStream; P: Pointer; Count: QWord);
+var
+  N: LongInt;
+begin
+  while Count > 0 do
+  begin
+    N := LongInt(StreamPiece);
+    if Count < StreamPiece then
+      N := LongInt(Count);
+    Stream.WriteBuffer(P^, N);
+    Inc(PByte(P), N);
+    Dec(Count, QWord(N));
+  end;
+end;
+
 procedure ReadExact(Stream: TStream; var Buf; Count: SizeInt; const What: string);
 begin
   if Count = 0 then
     Exit;
   try
-    Stream.ReadBuffer(Buf, Count);
+    StreamReadAll(Stream, @Buf, QWord(Count));
   except
     on E: Exception do
       raise EOsrepError.Create(4, 'truncated archive: ' + What);

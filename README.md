@@ -21,7 +21,7 @@ it is licensed MIT, and its own formats are **v6** and **v7**: blocks with CRC-3
 VHASH-128 digest, a footer that chains the block CRCs, and a CLI for
 preprocessing, decompression, verification and inspection.
 
-- **Status: 0.1.1 checkpoint (pre-release).** The v6 reader and writer are
+- **Status: 0.1.2 checkpoint (pre-release).** The v6 reader and writer are
   implemented in `src/pascal/`: container, CRC-32C, VHASH-128 block digest,
   `-d`, `--verify`, `-i`, `-dup` write/read/restore, `-m0` stored, dedup-only
   `-m1` (fixed-window CDC) and `-m2` (order-1 CDC), a hash-chain match finder
@@ -41,8 +41,11 @@ preprocessing, decompression, verification and inspection.
   fuzzer (`tests/fuzz_v7.sh`).
   Every 0.x release is a pre-release; 1.0.0 is the first stable release.
   Implementation notes and the open limitations are in
-  `docs/implementation-notes.md`; the 0.1.1 notes are in
-  `docs/release-0.1.1.md`.
+  `docs/implementation-notes.md`; the 0.1.2 notes are in
+  `docs/release-0.1.2.md`.
+- **0.1.2:** fixes data loss: inputs of 2 GiB and more with `-m1`, `-m2` and
+  `-dup` gave a wrong archive with exit code 0, and a failed `-d` deleted an
+  existing output.
 - **0.1.1:** the embeddable `-m6` API (`osrep_m6.pas`) uses the threads it is
   given (`Threads`); it ran on one before.
 - **0.1.0:** the default `-m6` encodes a little faster and uses less

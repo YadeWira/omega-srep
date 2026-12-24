@@ -40,7 +40,7 @@ BIN="$BUILD/osrep"
 [ -x "$BIN" ] || fail "binary was not produced"
 
 echo "== version =="
-[ "$("$BIN" --version)" = "OSREP 0.1.1 (2026-12-24)" ] || fail "--version text"
+[ "$("$BIN" --version)" = "OSREP 0.1.2 (2026-12-24)" ] || fail "--version text"
 
 echo "== fixtures: -d round-trip =="
 if ! bash "$ROOT/tests/golden/inputs.sh" "$IN" >"$TMP/inputs.log" 2>&1; then
@@ -318,6 +318,60 @@ cli_err '-delete needs a named input' -delete - "$S/o.osr"
 cli_err '-b block size below 4 KiB' -b32b "$S/z.bin" "$S/o.osr"
 rm -f "$S/b1.osr" "$S/b1m.osr"
 rm -f "$S"/m.osr "$S"/m3.osr "$S"/m.out "$S"/s.osr "$S"/n.osr "$S"/n.out "$S"/del.bin
+set -e
+
+echo "== a failed run leaves an existing output as it was (0.1.2) =="
+set +e
+O="$S/old"; rm -rf "$O"; mkdir "$O"
+"$BIN" -m6 "$S/z.bin" "$O/ok.osr" || fail "encode"
+n=$(wc -c < "$O/ok.osr" | tr -d " ")
+head -c $((n / 2)) "$O/ok.osr" > "$O/cut.osr"
+# one literal byte changed: found only while decoding
+python3 - "$O/ok.osr" "$O/bad.osr" <<'EOF'
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read())
+b[-60] ^= 1
+open(sys.argv[2], 'wb').write(bytes(b))
+EOF
+only_keep() { # only_keep <what>: the old file whole, no temporary file left
+  [ "$(cat "$O/keep")" = precious ] || fail "$1: the old output is gone"
+  [ -z "$(find "$O" -name '*.tmp')" ] || fail "$1: left a temporary file"
+}
+echo precious > "$O/keep"; echo text > "$O/text"
+for a in text cut.osr bad.osr; do
+  "$BIN" -d "$O/$a" "$O/keep" 2>/dev/null; rc=$?
+  [ "$rc" -eq 4 ] || fail "-d $a: rc=$rc"
+  only_keep "-d $a"
+done
+"$BIN" -d -M1kb "$O/ok.osr" "$O/keep" 2>/dev/null && fail "-M1kb accepted"
+only_keep "-d -M1kb"
+"$BIN" -d - "$O/keep" < "$O/bad.osr" 2>/dev/null && fail "-d - accepted"
+only_keep "-d -"
+"$BIN" -d "$O/bad.osr" "$O/new" 2>/dev/null
+[ ! -e "$O/new" ] || fail "-d left a new output after an error"
+# a file with two names is written in place, after the archive is verified
+ln "$O/keep" "$O/keep2"
+"$BIN" -d "$O/bad.osr" "$O/keep" 2>/dev/null && fail "two names: accepted"
+only_keep "two names"
+rm "$O/keep2"
+# a good run replaces it, keeps its permissions and follows a link
+chmod 640 "$O/keep"; ln -s keep "$O/link"
+"$BIN" -d "$O/ok.osr" "$O/link" || fail "-d through a link"
+cmp -s "$O/keep" "$S/z.bin" || fail "-d did not replace the output"
+[ -L "$O/link" ] || fail "-d replaced the link"
+case $(ls -l "$O/keep") in -rw-r-----*) ;; *) fail "-d changed the permissions";; esac
+echo precious > "$O/keep"
+"$BIN" -m3 "$S/z.bin" "$O/keep" || fail "encode over a file"
+"$BIN" -d "$O/keep" - | cmp -s - "$S/z.bin" || fail "encode over a file: round trip"
+if [ "$(id -u)" -ne 0 ]; then
+  echo precious > "$O/keep"; chmod 444 "$O/keep"
+  "$BIN" -d "$O/ok.osr" "$O/keep" 2>/dev/null && fail "replaced a read-only file"
+  only_keep "read-only"
+  chmod 644 "$O/keep"
+fi
+"$BIN" -d "$O/ok.osr" /dev/null || fail "-d to /dev/null"
+[ -c /dev/null ] || fail "/dev/null is gone"
+rm -rf "$O"
 set -e
 
 echo "v6_read: PASS"

@@ -66,7 +66,8 @@ Aparte de la entrada y la salida:
 `scripts/build_osrep_unit.sh` arma `osrep-unit-<ver>.tar.gz`:
 
 - `src/pascal/`: `osrep_m6`, `osrep_encoder`, `osrep_decoder`,
-  `osrep_format`, `osrep_crc`, `osrep_vhash`, `osrep_aes`;
+  `osrep_format`, `osrep_tempfile` (desde 0.1.2), `osrep_crc`, `osrep_vhash`,
+  `osrep_aes`;
 - `src/c/`: `osrep_lr.c`, `osrep_match.c`, `osrep_vhash_nh.c`,
   `osrep_crc_native.c` (no llaman a la libc);
 - `obj/<target>/`: esos cuatro objetos para linux-x86_64, linux-x86,

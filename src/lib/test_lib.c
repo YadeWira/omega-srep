@@ -369,6 +369,17 @@ static void file_api(void) {
         "file round-trip bytes", "");
   free(b);
 
+  /* output = input: refused, the file left as it was (0.1.2; dedup and
+   * methods 1 and 2 replaced it) */
+  o.dedup = 1;
+  rc = osrep_compress_file(in, in, &o);
+  check(rc == OSREP_E_IO, "output = input refused", "");
+  o.dedup = 0;
+  rc = osrep_compress_file(in, back, &o);
+  check(rc == OSREP_OK, "the input is still there", "");
+  rc = osrep_decompress_file(back, back, &o);
+  check(rc == OSREP_E_IO, "decompress: output = input refused", "");
+
   rc = osrep_compress_file(missing, arc, NULL);
   check(rc == OSREP_E_IO, "a missing input file is E_IO", "");
   rc = osrep_compress_file(NULL, arc, NULL);

@@ -946,7 +946,7 @@ begin
   try
     PLrCollect(Ctx)^.Stream.Position := Int64(Pos);
     if Len > 0 then
-      PLrCollect(Ctx)^.Stream.ReadBuffer(Buf^, Len);
+      StreamReadAll(PLrCollect(Ctx)^.Stream, Buf, Len);
     Result := 0;
   except
     Result := 1;
@@ -1270,7 +1270,7 @@ begin
       { an input no larger than the buffer is cheaper to hold whole }
       SetLength(Buf, SizeInt(InSize));
       InStream.Position := 0;
-      InStream.ReadBuffer(Buf[0], SizeInt(InSize));
+      StreamReadAll(InStream, @Buf[0], InSize);
       Params.Mem := @Buf[0];
     end
     else
@@ -1371,7 +1371,7 @@ begin
 {$else}
   SetLength(All, SizeInt(InSize));
   InStream.Position := 0;
-  InStream.ReadBuffer(All[0], SizeInt(InSize));
+  StreamReadAll(InStream, @All[0], InSize);
   Need := InSize div MinLen + 16;
   SetLength(Coll.Matches, SizeInt(Need));
   Count := OsrepLrFind(@All[0], InSize, MinLen, Win, Step, Align,
@@ -1470,7 +1470,7 @@ begin
   Tab := TabBuf.Finish;
   TableSize := QWord(Length(Tab));
   PutU32LE(Tab, SizeInt(TableSize) - 4, Crc32C(Tab, 0, SizeInt(TableSize) - 4));
-  OutStream.WriteBuffer(Tab[0], Length(Tab));
+  StreamWriteAll(OutStream, @Tab[0], QWord(Length(Tab)));
   Tab := nil;
 
   InStream.Position := 0;
@@ -1542,7 +1542,7 @@ begin
     if Length(Digest) > 0 then
       OutStream.WriteBuffer(Digest[0], Length(Digest));
     if LitLen > 0 then
-      OutStream.WriteBuffer(LitBuf[0], LitLen);
+      StreamWriteAll(OutStream, @LitBuf[0], QWord(LitLen));
     PutU32LE(CrcBytes, 0, Crc);
     BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
     if Opt.Progress <> nil then
@@ -1747,7 +1747,8 @@ begin
       PutU32LE(BlockHdr, 12, Jobs[J].BlockCrc);
       OutStream.WriteBuffer(BlockHdr[0], Length(BlockHdr));
       if Length(Jobs[J].Payload) > 0 then
-        OutStream.WriteBuffer(Jobs[J].Payload[0], Length(Jobs[J].Payload));
+        StreamWriteAll(OutStream, @Jobs[J].Payload[0],
+          QWord(Length(Jobs[J].Payload)));
       Inc(Written, QWord(Length(BlockHdr)) + QWord(Length(Jobs[J].Payload)));
 
       PutU32LE(CrcBytes, 0, Jobs[J].BlockCrc);
@@ -1766,7 +1767,7 @@ begin
     if QWord(Length(Meta)) > High(LongWord) then
       raise EOsrepError.Create(2, 'dup meta is too large');
     MetaOffset := Written;
-    OutStream.WriteBuffer(Meta[0], Length(Meta));
+    StreamWriteAll(OutStream, @Meta[0], QWord(Length(Meta)));
   end
   else
     MetaOffset := 0;

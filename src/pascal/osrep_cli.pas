@@ -99,6 +99,10 @@ type
     DupMode: Boolean;
     MethodGiven: Boolean;
     TempDir: string;
+    { the output being written: a new file, the temporary name of one that
+      replaces OutFinal, or neither ('': stdout, a device, a pipe) }
+    OutFile: string;
+    OutFinal: string;
     Recompress: Boolean;
     { -v: 0 quiet, 1 a summary line at the end, 2 also the progress }
     Verbose: LongInt;
@@ -128,8 +132,9 @@ type
     function NewStdinStream: TStream;
     function OpenArchiveReader(const Name: string;
       out StdinStream: TStream): TArchiveReader;
-    function CreateOutputStream(const Name: string): TStream;
-    procedure DropOutput(const Name: string; var S: TStream);
+    function CreateOutputStream(const Name: string;
+      Archive: TArchiveReader = nil): TStream;
+    procedure DropOutput(var S: TStream);
     procedure KeepOutput(var S: TStream);
     procedure RefuseArchive;
     procedure RunDecode;
@@ -286,40 +291,6 @@ function DefaultArchiveName(const InputName: string): string;
 begin
   Result := InputName + '.osr';
 end;
-
-{ True when A and B name the same existing file (also through a link or a
-  hard link): writing the output would destroy the input. }
-function SameExistingFile(const A, B: string): Boolean;
-{$ifdef windows}
-  function Ident(const Name: string; out Info: BY_HANDLE_FILE_INFORMATION): Boolean;
-  var
-    H: THandle;
-    W: UnicodeString;
-  begin
-    W := UTF8Decode(Name);
-    H := CreateFileW(PWideChar(W), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
-      FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
-    if H = INVALID_HANDLE_VALUE then
-      Exit(False);
-    Result := GetFileInformationByHandle(H, Info);
-    CloseHandle(H);
-  end;
-var
-  IA, IB: BY_HANDLE_FILE_INFORMATION;
-begin
-  Result := Ident(A, IA) and Ident(B, IB) and
-    (IA.dwVolumeSerialNumber = IB.dwVolumeSerialNumber) and
-    (IA.nFileIndexHigh = IB.nFileIndexHigh) and
-    (IA.nFileIndexLow = IB.nFileIndexLow);
-end;
-{$else}
-var
-  SA, SB: Stat;
-begin
-  Result := (fpStat(A, SA) = 0) and (fpStat(B, SB) = 0) and
-    (SA.st_dev = SB.st_dev) and (SA.st_ino = SB.st_ino);
-end;
-{$endif}
 
 type
   { what a file looked like: a change between two snapshots means the file
@@ -538,6 +509,7 @@ begin
     Ref := TFileStream.Create(InName, fmOpenRead or fmShareDenyWrite);
     Cmp := TCompareStream.Create(Ref);
     Reader := TArchiveReader.Create(OutName);
+    Reader.TempDir := TempDir;
     try
       Reader.DecodeToStream(Cmp);
       if (not Cmp.Same) or (Ref.Read(B, 1) <> 0) then
@@ -667,24 +639,47 @@ begin
   else
     Result := TArchiveReader.Create(Name);
   Result.MemLimit := DecMemLimit;
+  Result.TempDir := TempDir;
 end;
 
-function TOsrepCli.CreateOutputStream(const Name: string): TStream;
+{ opens the output.  An existing file is replaced only once the new one is
+  complete; where that cannot be done, Archive (the one to decode, or nil) is
+  verified before the old file is emptied }
+function TOsrepCli.CreateOutputStream(const Name: string;
+  Archive: TArchiveReader): TStream;
+var
+  F: TFileStream;
+  Real: string;
 begin
+  OutFile := '';
+  OutFinal := '';
   if Name = '-' then
-    Result := THandleStream.Create(OutH)
+    Exit(THandleStream.Create(OutH));
+  Real := OsrepResolveLink(Name);
+  if OsrepBeginReplace(Real, F, OutFile) then
+    OutFinal := Real
   else
   begin
-    Result := TFileStream.Create(Name, fmCreate);
-    if Assigned(OsrepOutputHook) then
-      OsrepOutputHook(Name, TFileStream(Result).Handle);
+    if (Archive <> nil) and OsrepIsRegularFile(Name) then
+      Archive.Verify;
+    F := TFileStream.Create(Name, fmCreate);
+    { never delete a device or a pipe after an error }
+    if OsrepIsRegularFile(Name) then
+      OutFile := Name;
   end;
+  if (OutFile <> '') and Assigned(OsrepOutputHook) then
+    OsrepOutputHook(OutFile, F.Handle);
+  Result := F;
 end;
 
 { after a success: close the output, it stays }
 procedure TOsrepCli.KeepOutput(var S: TStream);
 begin
   FreeAndNil(S);
+  if OutFinal <> '' then
+    OsrepEndReplace(OutFile, OutFinal);
+  OutFile := '';
+  OutFinal := '';
   if Assigned(OsrepOutputHook) then
     OsrepOutputHook('', THandle(0));
 end;
@@ -695,16 +690,19 @@ begin
     'it anyway)');
 end;
 
-{ after a failure: close the output and delete it if it is a file }
-procedure TOsrepCli.DropOutput(const Name: string; var S: TStream);
+{ after a failure: close the output and delete what was written; a file it
+  was to replace stays as it was }
+procedure TOsrepCli.DropOutput(var S: TStream);
 begin
   try
     FreeAndNil(S);
   except
     S := nil;
   end;
-  if Name <> '-' then
-    SysUtils.DeleteFile(Name);
+  if OutFile <> '' then
+    SysUtils.DeleteFile(OutFile);
+  OutFile := '';
+  OutFinal := '';
   if Assigned(OsrepOutputHook) then
     OsrepOutputHook('', THandle(0));
 end;
@@ -736,13 +734,14 @@ begin
 
   Reader := OpenArchiveReader(PosArgs[0], StdinStream);
   try
-    OutStream := CreateOutputStream(OutName);
+    { before the output is touched: is it an archive at all }
+    Reader.ReadInfo(Info);
+    OutStream := CreateOutputStream(OutName, Reader);
     try
       Cnt := TCountStream.Create(OutStream);
       try
         if Verbose >= 2 then
         begin
-          Reader.ReadInfo(Info);
           if (Info.Flags and 1) <> 0 then
             StartProgress(@Cnt.Count, Info.OutputSize)
           else
@@ -759,7 +758,7 @@ begin
       end;
       KeepOutput(OutStream);
     except
-      DropOutput(OutName, OutStream);
+      DropOutput(OutStream);
       raise;
     end;
   finally
@@ -875,7 +874,7 @@ var
     try
       SetLength(Data, SizeInt(S.Size));
       if Length(Data) > 0 then
-        S.ReadBuffer(Data[0], Length(Data));
+        StreamReadAll(S, @Data[0], QWord(Length(Data)));
     finally
       S.Free;
     end;
@@ -906,18 +905,15 @@ begin
     InBytes := QWord(Length(Data));
     BuildDedup(Data, DedupChunkerFor(EncOptions.Method), Dedup);
     Data := nil;
-    BodyStream := TMemoryStream.Create;
+    BodyStream := TBytesStream.Create(Dedup.Body);  { no copy }
     try
-      if Length(Dedup.Body) > 0 then
-        BodyStream.WriteBuffer(Dedup.Body[0], Length(Dedup.Body));
       Dedup.Body := nil;
-      BodyStream.Position := 0;
       OutStream := CreateOutputStream(OutName);
       try
         Encode(BodyStream, OutStream, Dedup.Meta);
         KeepOutput(OutStream);
       except
-        DropOutput(OutName, OutStream);
+        DropOutput(OutStream);
         raise;
       end;
     finally
@@ -945,7 +941,7 @@ begin
       Encode(InStream, OutStream, nil);
       KeepOutput(OutStream);
     except
-      DropOutput(OutName, OutStream);
+      DropOutput(OutStream);
       raise;
     end;
   finally
