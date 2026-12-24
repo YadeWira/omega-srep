@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Cross-build for Linux AArch64 and (when qemu-aarch64 is present) run a
-# round-trip. The AArch64 binary uses the portable C paths (no SSE4.2).
+# Cross-build for Linux AArch64 and (when qemu-aarch64 is present) run
+# tests/cli_smoke.sh: -m6 (default), -m3, -m5, -dup, stdin/stdout, the pinned
+# v6 and v7 archives and the exit codes. The AArch64 binary uses the portable
+# C paths (no SSE4.2).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,15 +25,7 @@ if ! command -v qemu-aarch64 >/dev/null 2>&1 || [ ! -d /usr/aarch64-linux-gnu ];
   exit 0
 fi
 
-echo "== qemu round-trip =="
-cp "$ROOT/tests/corpus/text.bin" "$TMP/in.bin"
-Q="qemu-aarch64 -L /usr/aarch64-linux-gnu"
-$Q "$BIN" --version | grep -q 'OSREP 0\.' || fail "version"
-$Q "$BIN" -m5 "$TMP/in.bin" "$TMP/out.osr" || fail "encode"
-$Q "$BIN" --verify "$TMP/out.osr" || fail "verify"
-$Q "$BIN" -d "$TMP/out.osr" "$TMP/back.bin" || fail "decode"
-cmp "$TMP/back.bin" "$TMP/in.bin" || fail "round-trip"
-cat "$TMP/in.bin" | $Q "$BIN" -m3 - - > "$TMP/pipe.osr" || fail "stdin encode"
-$Q "$BIN" -d "$TMP/pipe.osr" "$TMP/pipe.out" || fail "stdin decode"
-cmp "$TMP/pipe.out" "$TMP/in.bin" || fail "stdin round-trip"
-echo "aarch64: version, -m5, verify, decode and stdin OK"
+echo "== qemu: round trips, pinned v6 and v7 archives, exit codes =="
+bash "$ROOT/tests/cli_smoke.sh" "$BIN" qemu-aarch64 -L /usr/aarch64-linux-gnu || \
+  fail "tests/cli_smoke.sh"
+echo "aarch64: all checks passed"

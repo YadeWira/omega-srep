@@ -1,0 +1,78 @@
+name: Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [osrep]
+  pull_request:
+    branches: [osrep]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Built on Windows with the official FPC 3.2.2 installer (win32 compiler, plus
+# ppcrossx64 for x64) and the mingw-w64 gcc of the runner image, then
+# tests/windows_native.sh: round trips of -m6, -m3, -m5 and -dup, stdin/stdout,
+# the pinned v6 and v7 archives and the exit codes.
+jobs:
+  native:
+    name: ${{ matrix.cpu }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: x86_64
+            mingw: mingw64
+          - cpu: i386
+            mingw: mingw32
+    env:
+      FPC_EXE: fpc-3.2.2.win32.and.win64.exe
+      FPC_SHA256: 8c255390544b051388b577eb61c6191a04883264afe0e3369b3600a56daf7bde
+    steps:
+      # the image's git writes CRLF: bash and the manifests need LF
+      - name: Keep LF line ends in the checkout
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v6
+      - name: Free Pascal installer (cache)
+        uses: actions/cache@v5
+        with:
+          path: fpc-installer
+          key: fpc-installer-${{ env.FPC_SHA256 }}
+      - name: Free Pascal installer (download and check)
+        shell: bash
+        run: |
+          mkdir -p fpc-installer
+          cd fpc-installer
+          ok() { [ -f "$FPC_EXE" ] && echo "$FPC_SHA256 *$FPC_EXE" | sha256sum -c -; }
+          for url in \
+            "https://downloads.freepascal.org/fpc/dist/3.2.2/i386-win32/$FPC_EXE" \
+            "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/$FPC_EXE"; do
+            ok && break
+            curl -fsSL --retry 3 --connect-timeout 30 --max-time 600 -o "$FPC_EXE" "$url" || true
+          done
+          ok
+      - name: Install Free Pascal
+        shell: pwsh
+        run: |
+          $p = Start-Process -Wait -PassThru -FilePath "fpc-installer\$env:FPC_EXE" -ArgumentList `
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/DIR=C:\FPC\3.2.2'
+          if ($p.ExitCode -ne 0) { throw "installer: exit code $($p.ExitCode)" }
+          if (-not (Test-Path 'C:\FPC\3.2.2\bin\i386-win32\ppcrossx64.exe')) { throw 'no ppcrossx64.exe' }
+      - name: Build, round trips, pinned archives, exit codes
+        shell: bash
+        env:
+          FPC: /c/FPC/3.2.2/bin/i386-win32/fpc.exe
+        run: |
+          # this gcc's own DLLs first; FPC's bin (it has an old gcc) not at all
+          export PATH="/c/${{ matrix.mingw }}/bin:$PATH"
+          gcc --version | head -1
+          bash tests/windows_native.sh ${{ matrix.cpu }}

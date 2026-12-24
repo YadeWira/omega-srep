@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Cross-build the Windows binaries and (when wine is available) run a
-# round-trip with both. The binaries are the same CLI as the Linux build.
+# Cross-build the Windows binaries and (when wine is available) run
+# tests/cli_smoke.sh with both: -m6 (default), -m3, -m5, -dup, stdin/stdout,
+# the pinned v6 and v7 archives and the exit codes. The binaries are the same
+# CLI as the Linux build.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,28 +24,27 @@ file "$W64" | grep -q 'PE32+' || fail "not a PE32+ x64 exe"
 file "$W32" | grep -q 'PE32' || fail "not a PE32 x86 exe"
 
 if ! command -v wine >/dev/null 2>&1; then
-  echo "wine not found; binaries built, round-trip skipped"
+  echo "wine not found; binaries built, checks skipped"
   exit 0
 fi
 
-cp "$ROOT/tests/corpus/text.bin" "$TMP/in.bin"
+export WINEDEBUG=${WINEDEBUG:--all}
+[ -n "${DISPLAY:-}" ] || \
+  export WINEDLLOVERRIDES=${WINEDLLOVERRIDES:-explorer.exe,winex11.drv=d}
+if [ -z "${WINEPREFIX:-}" ]; then
+  # A prefix of its own, with one wineserver for the whole run: with one per
+  # command, a start can meet the previous server going down ("recvmsg:
+  # connection reset by peer").  A prefix given by the caller is left alone.
+  export WINEPREFIX="$TMP/wine"
+  mkdir -p "$WINEPREFIX"
+  trap 'wineserver -k || true; rm -rf "$TMP"' EXIT
+  wineserver -p
+  wineboot -i >/dev/null 2>&1 || fail "wineboot"
+fi
+
 for exe in "$W64" "$W32"; do
-  name=$(basename "$exe")
-  work="$TMP/$name"
-  mkdir -p "$work"
-  cp "$TMP/in.bin" "$work/in.bin"
-  (cd "$work" && WINEDEBUG=-all wine "$exe" --version > version.txt) || fail "$name --version"
-  grep -q 'OSREP 0\.' "$work/version.txt" || fail "$name version"
-  (cd "$work" && WINEDEBUG=-all wine "$exe" -m5 in.bin out.osr) || fail "$name encode"
-  (cd "$work" && WINEDEBUG=-all wine "$exe" --verify out.osr) || fail "$name verify"
-  (cd "$work" && WINEDEBUG=-all wine "$exe" -d out.osr back.bin) || fail "$name decode"
-  cmp "$work/back.bin" "$work/in.bin" || fail "$name round-trip"
-  (cd "$work" && cat in.bin | WINEDEBUG=-all wine "$exe" -m3 - - > pipe.osr) || \
-    fail "$name stdin encode"
-  (cd "$work" && WINEDEBUG=-all wine "$exe" --verify pipe.osr) || fail "$name stdin verify"
-  (cd "$work" && WINEDEBUG=-all wine "$exe" -d pipe.osr pipe.out) || fail "$name stdin decode"
-  cmp "$work/pipe.out" "$work/in.bin" || fail "$name stdin round-trip"
-  echo "$name: version, encode, verify, round-trip and stdin OK"
+  bash "$ROOT/tests/cli_smoke.sh" "$exe" wine || \
+    fail "tests/cli_smoke.sh $(basename "$exe")"
 done
 
 echo "windows cross: all checks passed"

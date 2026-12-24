@@ -46,7 +46,7 @@ static int count_fds(void) {
     if (fcntl(fd, F_GETFD) != -1) n++;
   return n;
 }
-static int count_threads(void) {
+static int count_threads_now(void) {
   DIR *d = opendir("/proc/self/task");
   int n = 0;
   struct dirent *e;
@@ -54,6 +54,16 @@ static int count_threads(void) {
   while ((e = readdir(d)) != NULL)
     if (e->d_name[0] != '.') n++;
   closedir(d);
+  return n;
+}
+/* Linux can still list a thread for a moment after pthread_join returned:
+ * wait up to a second for it to go */
+static int count_threads(void) {
+  int n = count_threads_now();
+  for (int i = 0; i < 100 && n > 1; i++) {
+    usleep(10000);
+    n = count_threads_now();
+  }
   return n;
 }
 static long rss_kb(void) {

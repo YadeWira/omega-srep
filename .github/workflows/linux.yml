@@ -1,0 +1,111 @@
+name: Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [osrep]
+  pull_request:
+    branches: [osrep]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+# ubuntu-24.04, not ubuntu-latest: its fp-compiler package is FPC 3.2.2, and
+# scripts/ci_fpc_cross.sh takes the i386 and arm64 packages of that release.
+#
+# Not run here:
+#   tests/osrep_m6_big.sh   manual: 20 GB of disk, many minutes
+#   tests/orep_big.sh       manual: streams over 4 GiB, up to 6 GB of RAM a step
+#   tests/orep_afl.sh       manual: a campaign; needs a built AFL++ and valgrind
+#   tests/orep_be.sh        needs an FPC cross compiler and RTL for powerpc64,
+#                           which Ubuntu does not package
+#   tests/windows_cross.sh  needs an FPC cross compiler for Windows, which
+#                           Ubuntu does not package; windows.yml builds there
+# Run by another test: v6_read (v6_encode), orep_edge and orep_fuzz (orep).
+jobs:
+  x86_64:
+    name: x86_64 ${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: CLI
+            tests: native_cdc native_match memory_budget decode_blockwise stdin_temp
+          - group: format v6
+            tests: v6_encode
+          - group: format v7
+            tests: v7_longrange fuzz_v7
+          - group: library
+            tests: lib lib_7z lib_run
+          - group: osrep_m6 API
+            tests: osrep_m6
+          - group: OREP
+            tests: orep
+          - group: fragmenter
+            tests: sha1 zpaq_cdc_vectors zpaq_fragments_exact osrep_cdc_mode fragment_format
+    env:
+      FUZZ_CASES: 3000    # fuzz_v7: under a minute
+      OREP_FUZZ_N: 400    # the orep_fuzz part of orep
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Free Pascal and the test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fp-compiler fp-units-rtl gcc libc6-dev python3 time zip 7zip
+          [ "$(fpc -iV)" = 3.2.2 ]
+          gcc --version | head -1
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"    # some tests require it
+      - name: Test corpus
+        run: bash tests/gen_corpus.sh tests/corpus
+      - name: Tests
+        run: |
+          failed=
+          for t in ${{ matrix.tests }}; do
+            echo "::group::tests/$t.sh"
+            s=$SECONDS rc=0
+            bash "tests/$t.sh" || rc=$?
+            echo "::endgroup::"
+            echo "tests/$t.sh: exit $rc, $((SECONDS - s)) s"
+            [ "$rc" -eq 0 ] || { failed="$failed $t"; echo "::error::tests/$t.sh failed"; }
+          done
+          [ -z "$failed" ]
+
+  x86:
+    name: x86 (32 bits)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install gcc -m32 and Ubuntu's i386 Free Pascal
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc gcc-multilib python3 file curl
+          bash scripts/ci_fpc_cross.sh i386 "$RUNNER_TEMP/fpc" >> "$GITHUB_ENV"
+      - name: Build, round trips, pinned archives, exit codes
+        run: bash tests/linux_x86_cross.sh
+
+  arm64:
+    name: arm64 (qemu-user)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the aarch64 gcc, qemu-user and Ubuntu's arm64 Free Pascal
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user python3 file curl
+          bash scripts/ci_fpc_cross.sh aarch64 "$RUNNER_TEMP/fpc" >> "$GITHUB_ENV"
+      - name: Build, round trips, pinned archives, exit codes
+        run: bash tests/arm64_cross.sh
