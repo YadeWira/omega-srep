@@ -1,6 +1,6 @@
 # OSREP — rumbo del proyecto
 
-**Revisado el 2026-12-24, con OSREP 0.1.2.** Resume qué está hecho, qué falta
+**Revisado el 2026-12-24, con OSREP 0.1.3.** Resume qué está hecho, qué falta
 para la 1.0.0 y qué tiene que decidir Wira. El plan original del 2026-11-10
 queda resumido al final. Las novedades de cada versión están en
 `docs/release-*.md`.
@@ -18,7 +18,7 @@ Ser mejor que:
 descomprimir, con el mismo corpus y el mismo backend. Los números van con
 fecha y versión en `docs/scoreboard.md`.
 
-## Hecho (0.1.2)
+## Hecho (0.1.3)
 
 - **Formatos:** v6 (`-m0`..`-m5`, `-dup`) y v7 (`-m6`, congelado en 0.0.15).
   Se leen los dos, y también los v6 de los fixtures de Omega SREP 3.0.0.
@@ -37,11 +37,11 @@ fecha y versión en `docs/scoreboard.md`.
 - **zpaq-std:** el fragmentador de OSREP existe como parche experimental
   (`docs/zpaq-osrep-mode.md`).
 - **Fallos con pérdida de datos** que encontró la auditoría del 2026-12-24:
-  corregidos en 0.1.2 (`docs/release-0.1.2.md`).
-- **Archivos hostiles** (después de 0.1.2): los tamaños se comprueban antes de
+  corregidos en 0.1.2 y 0.1.3 (`docs/release-*.md`).
+- **Archivos hostiles** (0.1.3): los tamaños se comprueban antes de
   reservar memoria y el trabajo está acotado (`tests/hostile.sh`,
   `tests/fuzz_v6.sh`).
-- **CI** (después de 0.1.2): Linux x86_64, x86 y ARM64, y Windows x64 y x86.
+- **CI** (0.1.3): Linux x86_64, x86 y ARM64, y Windows x64 y x86.
 - **OREP:** producto aparte, con sus propias versiones (`docs/orep.md`).
 
 ## Falta para la 1.0.0

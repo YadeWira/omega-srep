@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 0.1.2 and the changes after it. The library
+**Normative.** This describes the command line of OSREP 0.1.3. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -241,7 +241,9 @@ Every 0.x release is a pre-release; the first stable one is 1.0.0.
 ## Known limits
 
 - **`-m1`, `-m2` and `-dup` hold the whole input in memory.** Up to 0.1.1 they
-  wrote a wrong archive, with exit code 0, from 2 GiB of input on.
+  wrote a wrong archive, with exit code 0, from 2 GiB of input on; 32-bit
+  programs up to 0.1.2, from 4 GiB on. A 32-bit program now refuses an input
+  of 2 GiB or more with these methods (exit 3).
 - **`--verify` does not rebuild the data**: `-d` can still refuse an archive
   that it accepts.
 - **`-l`, `-c` and `-a` of 4 GiB or more** are silently reduced modulo 2^32.

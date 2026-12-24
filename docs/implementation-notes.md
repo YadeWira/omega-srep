@@ -1,7 +1,7 @@
 # Notas de implementación de OSREP
 
 **Equipo B (clean-room). Escritas entre el 2026-11-10 y el 2026-11-11 (0.0.2 a
-0.0.14); revisadas contra el código de 0.1.2 el 2026-12-24.** Tratan sobre
+0.0.14); revisadas contra el código de 0.1.3 el 2026-12-24.** Tratan sobre
 todo de v6; `-m6` y v7 están en `spec/format-v7.md` y `docs/osrep-m6-api.md`.
 El contrato es `spec/`: si algo de aquí no coincide, manda la spec. Los
 tiempos y las memorias son de la versión que se indica y no se repitieron.
