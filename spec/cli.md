@@ -98,7 +98,7 @@ not write or read SREP's containers.
   It does not combine with `-m6` (error 2). `-d` restores the input by
   itself.
 - **`-m6`** is meant for a backend behind it. For xz, zstd or `zpaq -m5` use
-  its defaults; for `zpaq -m1`, `-l64 --align=1`; without a backend,
+  its defaults or `--for`; for `zpaq -m1`, `--for=zpaq`; without a backend,
   `-l32 --align=1`. `-a` and `-mem` have no effect on it.
 
 ## Encoder options
@@ -116,6 +116,8 @@ and `-a` are recognised only when a digit follows the letter.
 | `-t<N>` | 0 | threads: 0 is one per CPU up to 8; more than 64 means 64 |
 | `-mem<N>`, `-mem=<N>` | no limit | memory budget, `-m3`..`-m5`. A bare number is megabytes |
 | `--align=<N>` | 16 | `-m6`: match lengths are multiples of N (1 to 4096) |
+| `--for=<xz\|zstd\|zpaq>` | off | `-m6` tuned for the program that comes after; see below (after 0.1.3) |
+| `--window=<size>` | 64mb, 128mb | the dictionary of that xz, or of that zstd; a bare number is MB |
 | `--seed=<N>` | 0 | number the digest's seed is made from |
 | `-hash-` | | no digest; also `-hash=none` |
 | `-hash=<name>` | `vhash` | `vhash`, `vmac` and `on` are VHASH-128; `none` and `-` are no digest |
@@ -237,6 +239,25 @@ a newer OSREP wrote it; a digest type this version lacks also gives 4.
 Prints `OSREP <version> (<date>)`. This is the version of the program, not of
 the format. The changes of each version are in `docs/release-<version>.md`.
 Every 0.x release is a pre-release; the first stable one is 1.0.0.
+
+## `--for`
+
+The archive is an ordinary v7 one, which any version from 0.0.15 on decodes.
+Only `-m6` takes it (error 2 with another method).
+
+- **`--for=xz`** (for `xz -9`) and **`--for=zstd`** (for `--long=27`): the
+  defaults, plus shorter repeats, down to 32 bytes, when the source is farther
+  back than the dictionary of the backend. `--window` gives another size.
+  `-l<N>` is then the shortest repeat, 32 or more: `-l128` takes about the CPU
+  of the default. They only help when the same data comes back farther than the
+  dictionary, such as several versions of a large program; on other data the
+  result is about the same (up to 0.15 % larger in the tests) and costs more.
+- **`--for=zpaq`** (for `zpaq -m1`): `-l64 --align=1`, plus repeats of 16 bytes
+  or more at the same distance as the match before. Smaller in every test.
+- `--align` replaces the alignment of all the matches.
+
+Memory grows with the input: about 840 MB for 373 MB of input with `--for=xz`,
+234 MB with `-l128` too, and 114 MB without `--for`. Measurements are in `docs/benchmarks.md`.
 
 ## Known limits
 

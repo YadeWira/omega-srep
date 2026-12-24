@@ -79,8 +79,8 @@ Tamaños finales con `xz -9` (diccionario de 64 MiB):
 Si `xz` tiene un diccionario que abarca todo el archivo, los parches dan menos:
 -6,4 % en node y -8,2 % en chrome, frente a la mejor alternativa.
 
-Orden propuesto: primero los dos niveles, como ajuste de `-m6` según el
-compresor de atrás; después el v8.
+Los dos niveles ya están hechos: `--for=xz` y `--for=zstd` (mediciones en
+`docs/benchmarks.md`). Wira decidió el 2026-12-24 dejar el v8 para una 1.x.
 
 ## Costo
 

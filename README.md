@@ -34,8 +34,9 @@ tar c dir | osrep - - | xz > dir.tar.osr.xz
 - **Methods:**
   - `-m6`, the default: long range. One index over the whole input finds
     repeats at any distance. Its defaults (`-l512 --align=16`) are for a
-    backend such as xz, zstd or `zpaq -m5`. Use `-l64 --align=1` in front of
-    `zpaq -m1`, and `-l32 --align=1` without a backend.
+    backend such as xz, zstd or `zpaq -m5`. Use `--for=zpaq` in front of
+    `zpaq -m1` (`-l64 --align=1` up to 0.1.3), `--for=xz` or `--for=zstd` for
+    several versions of large programs, and `-l32 --align=1` without a backend.
   - `-m3`, `-m4`, `-m5`: LZ77 inside each block (greedy, lazy, deeper).
   - `-m1`, `-m2`, `-dup`: remove duplicate chunks, cut by content.
   - `-m0`: store.

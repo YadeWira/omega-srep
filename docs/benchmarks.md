@@ -57,6 +57,35 @@ importa, porque estos programas van delante de un compresor.
 - **Descomprimir:** SREP y `-m6` están cerca.
 - Estos tiempos no se comparan con los de abajo, que son con turbo.
 
+## `--for`: ajustes según el compresor de atrás (2026-12-24)
+
+Tamaño final, con la ida y vuelta comprobada. `xz -9 -T1`,
+`zstd -19 --long=27 --single-thread` y `zpaq -m1`. gh y .NET no se usaron para
+elegir los valores.
+
+| datos | xz: `-m6` | xz: `--for=xz` | | zpaq: `-m6` | zpaq: `--for=zpaq` | |
+|---|---:|---:|---:|---:|---:|---:|
+| chrome, 2 versiones | 103.255.520 | 87.820.656 | -14,9 % | 152.124.941 | 118.664.300 | -22,0 % |
+| node, 2 versiones | 39.567.232 | 34.419.596 | -13,0 % | 62.387.821 | 51.966.890 | -16,7 % |
+| zpaq-std, varias versiones | 10.356.724 | 10.371.868 | +0,15 % | 21.419.567 | 16.271.331 | -24,0 % |
+| gh, 3 versiones | 11.767.028 | 11.767.528 | 0,0 % | 30.413.175 | 18.834.698 | -38,1 % |
+| .NET, 2 versiones | 25.724.776 | 25.727.356 | 0,0 % | 41.799.802 | 38.740.160 | -7,3 % |
+| versions.tar | 4.681.952 | 4.688.496 | +0,14 % | 6.906.933 | 6.762.604 | -2,1 % |
+| silesia.tar | 48.707.612 | 48.729.400 | +0,04 % | 69.497.214 | 68.829.454 | -1,0 % |
+| game-assets.tar | 301.083.756 | 301.067.900 | 0,0 % | 340.225.540 | 338.181.190 | -0,6 % |
+| enwik8 | 24.863.544 | 24.890.352 | +0,11 % | | | |
+
+Con zstd: chrome 111.276.443 → 90.515.884 (-18,7 %); node, gh y .NET, sin
+cambio.
+
+- **`--for=xz` y `--for=zstd` solo ayudan si los datos se repiten más lejos que
+  el diccionario.** gh y .NET ocupan unos 150 MB, y sus versiones quedan al
+  alcance de xz.
+- **`--for=zpaq` gana en los ocho archivos medidos.**
+- **Costo en chrome (373 MB):** `-m6`, 8 s de CPU y 114 MB; `--for=xz -l128`, 12 s
+  y 234 MB (96.915.608 bytes, -6,1 %); `--for=xz`, unos 20 s y 840 MB;
+  `--for=zpaq`, 17 s y 427 MB.
+
 # Línea base histórica (2026-11-10)
 
 > **Mediciones históricas: 2026-11-10/11, OSREP 0.0.2 a 0.0.14, antes de

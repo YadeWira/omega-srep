@@ -44,21 +44,22 @@ fecha y versión en `docs/scoreboard.md`.
 - **CI** (0.1.3): Linux x86_64, x86 y ARM64, y Windows x64 y x86.
 - **Después de 0.1.3:** método 6 en la API de C (API 3), salidas de la librería
   sin archivos a medias, `-i` con el formato real, y pruebas automáticas de
-  más de 4 GiB (`tests/big_2gib.sh`).
+  más de 4 GiB (`tests/big_2gib.sh`). `--for=xz|zstd|zpaq`: `-m6` ajustado al
+  compresor de atrás, con el formato v7.
 - **OREP:** producto aparte, con sus propias versiones (`docs/orep.md`).
 
 ## Falta para la 1.0.0
 
-- Búsqueda en dos niveles para `-m6`, según el compresor de atrás. Escribe v7
-  (`docs/format-v8-draft.md`, "Lo que ya se consigue sin formato nuevo").
-- El formato v8, si Wira aprueba el diseño (`docs/format-v8-draft.md`) y decide
-  que la 1.0.0 lo espere. Los lectores siguen leyendo v6 y v7.
+- Una versión de prueba, la 0.2.0, con la API 3 y `--for`.
+- Los puntos abiertos de `spec/format-v6.md` §8.
 
-## Decisiones pendientes de Wira
+## Decisiones de Wira (2026-12-24)
 
-- Cuándo se congela v6, y qué formatos promete leer toda la serie 1.x.
-- Qué hacer con los puntos abiertos de `spec/format-v6.md` §8.
-- Si `libosrep` entra en la promesa de estabilidad de la 1.0.0.
+- El formato v8 queda para una 1.x (`docs/format-v8-draft.md`); la 1.0.0 no lo
+  espera.
+- v6 y v7 quedan congelados, y toda la serie 1.x los lee.
+- `libosrep` entra en la promesa de estabilidad de la 1.0.0, después de probarla
+  en la 0.2.0.
 
 Decidido: la versión estable es la 1.0.0 con el tag **`osrep-v1.0.0`** (Wira,
 2026-12-24), porque `v1.0.0` ya existe y es del proyecto anterior.

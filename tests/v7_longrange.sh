@@ -58,7 +58,9 @@ fpc -Mobjfpc -O2 -Sh -dOSREP_NO_NATIVE -Fu"$ROOT/src/pascal" \
 
 echo "== native = reference, round trip, verify =="
 for name in empty tiny zeros mixed text random versions; do
-  for opt in "" "-l64" "-l128 -b64kb" "-l32 -hash-" "-l64 --align=1"; do
+  for opt in "" "-l64" "-l128 -b64kb" "-l32 -hash-" "-l64 --align=1" \
+             "--for=xz --window=64kb" "--for=zstd --window=1b -l40" \
+             "--for=xz" "--for=zpaq" "--for=zpaq -l32"; do
     tag="$name${opt// /}"
     # shellcheck disable=SC2086
     "$NAT/osrep" -m6 $opt "$CORPUS/$name.bin" "$TMP/$tag.n.osr" || fail "native $tag"
@@ -76,7 +78,7 @@ done
 
 echo "== streaming finder: tiny buffers and stdin give the same archive =="
 for name in text versions mixed; do
-  for opt in "-l64" "-l128 --align=1"; do
+  for opt in "-l64" "-l128 --align=1" "--for=xz --window=64kb" "--for=zpaq"; do
     tag="$name${opt// /}"
     # shellcheck disable=SC2086
     "$NAT/osrep" -m6 $opt "$CORPUS/$name.bin" "$TMP/$tag.a.osr" || fail "native $tag"
@@ -98,7 +100,8 @@ echo "== the finder's pieces and threads do not change the archive =="
 # step, at least one step): many piece boundaries, and the buffers of
 # positions grow from their smallest size
 for name in zeros text versions mixed random; do
-  for opt in "-l32" "-l64" "-l128 --align=1"; do
+  for opt in "-l32" "-l64" "-l128 --align=1" "--for=xz --window=64kb" \
+             "--for=zpaq"; do
     tag="$name${opt// /}"
     # shellcheck disable=SC2086
     "$REF/osrep" -m6 $opt "$CORPUS/$name.bin" "$TMP/$tag.r.osr" || fail "reference $tag"
@@ -133,6 +136,33 @@ if "$NAT/osrep" -m6 -dup "$CORPUS/versions.bin" "$TMP/bad6.osr" 2>/dev/null; the
   fail "-m6 -dup accepted"
 fi
 rm -f "$TMP/def6.osr" "$TMP/def.osr" "$TMP/defl.osr" "$TMP/dup.osr" "$TMP/dup3.osr" "$TMP/bad6.osr"
+
+echo "== --for =="
+# a repeat of 100 bytes, 3 MiB back: only within reach of the short level,
+# and only when the window is smaller than that
+python3 - "$TMP/two.bin" <<'EOF'
+import random, sys
+r = random.Random(5)
+a = r.getrandbits(8 * (3 << 20)).to_bytes(3 << 20, 'little')
+open(sys.argv[1], 'wb').write(a + a[1000:1100] + a[5000:5300])
+EOF
+nm() { python3 -c "
+import struct,sys
+print(struct.unpack_from('<Q', open(sys.argv[1],'rb').read(), 28 + 32)[0])" "$1"; }
+for t in "0:" "0:--for=xz" "2:--for=xz --window=1mb" "2:--for=xz --window=3000kb" \
+         "0:--for=zstd --window=4" "1:--for=xz --window=1mb -l128" "2:--for=zpaq"; do
+  # shellcheck disable=SC2086
+  "$NAT/osrep" ${t#*:} "$TMP/two.bin" "$TMP/two.osr" || fail "${t#*:}"
+  [ "$(nm "$TMP/two.osr")" = "${t%%:*}" ] || fail "${t#*:}: $(nm "$TMP/two.osr") matches"
+  "$NAT/osrep" -d "$TMP/two.osr" - | cmp - "$TMP/two.bin" || fail "${t#*:} round trip"
+done
+for o in "--for=lzma" "--window=64mb" "--for=zpaq --window=64mb" "-m3 --for=xz" \
+         "--for=xz -l16" "--for=xz --window=0"; do
+  rc=0
+  # shellcheck disable=SC2086
+  "$NAT/osrep" $o "$TMP/two.bin" "$TMP/two.osr" 2>/dev/null || rc=$?
+  [ "$rc" -eq 2 ] || fail "$o: rc=$rc"
+done
 
 echo "== matches cross blocks =="
 "$NAT/osrep" -m6 -l64 -b64kb "$CORPUS/versions.bin" "$TMP/v.osr"

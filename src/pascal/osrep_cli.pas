@@ -96,6 +96,9 @@ type
     PosArgs: array of string;
     EncOptions: TEncoderOptions;
     EncOptionsUsed: Boolean;
+    Backend: string;              { --for }
+    WindowArg: QWord;             { --window, 0 = not given }
+    MinMatchArg, AlignArg: LongWord;  { -l and --align, 0 = not given }
     DupMode: Boolean;
     MethodGiven: Boolean;
     TempDir: string;
@@ -553,6 +556,11 @@ begin
   Say('  -memN    encoder memory budget, N is MB (or use kb/mb/gb)');
   Say('  --align=N -m6: match lengths are multiples of N (default 16;');
   Say('           1 for plain LZ77 backends such as zpaq -m1)');
+  Say('  --for=xz|zstd|zpaq  -m6 tuned for what comes after: xz -9, zstd');
+  Say('           --long=27 or zpaq -m1. Smaller in the end, but more time and');
+  Say('           memory; with xz and zstd, -lN is its shortest match (32;');
+  Say('           -l64 and -l128 take less memory)');
+  Say('  --window=N  the dictionary of that xz (default 64mb) or zstd (128mb)');
   Say('  --seed=N deterministic VHASH seed');
   Say('  -hash-   no per-block digest');
   Say('  -dup     deduplicate before encoding');
@@ -1139,6 +1147,7 @@ begin
       if N < 4 then
         N := 4;
       EncOptions.MinMatch := LongWord(N);
+      MinMatchArg := LongWord(N);
       EncOptionsUsed := True;
     end
     else if (Copy(A, 1, 2) = '-c') and NumberAfter(A, 3) then
@@ -1165,6 +1174,29 @@ begin
       if not ParseNumber(Copy(A, 9, MaxInt), N) or (N = 0) or (N > 4096) then
         CmdError('invalid --align (1..4096): ' + A);
       EncOptions.Align := LongWord(N);
+      AlignArg := LongWord(N);
+      EncOptionsUsed := True;
+    end
+    else if Copy(A, 1, 6) = '--for=' then
+    begin
+      Backend := LowerCase(Copy(A, 7, MaxInt));
+      if not SetLongRangeBackend(EncOptions, Backend) then
+        CmdError('--for takes xz, zstd or zpaq: ' + A);
+      EncOptionsUsed := True;
+    end
+    else if Copy(A, 1, 9) = '--window=' then
+    begin
+      Rest := Copy(A, 10, MaxInt);
+      if (Rest = '') or not ParseSize(Rest, N) or (N = 0) then
+        CmdError('invalid --window size: ' + A);
+      if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
+        if N > High(QWord) shr 20 then
+          CmdError('invalid --window size: ' + A)
+        else
+          N := N * 1024 * 1024;
+      if N > QWord(High(Int64)) then
+        CmdError('invalid --window size: ' + A);
+      WindowArg := N;
       EncOptionsUsed := True;
     end
     else if Copy(A, 1, 7) = '--temp=' then
@@ -1249,6 +1281,33 @@ begin
       EncOptions.Method := 3
     else
       EncOptions.Method := 6;
+  if (WindowArg > 0) and (Backend <> 'xz') and (Backend <> 'zstd') then
+    CmdError('--window goes with --for=xz or --for=zstd');
+  if Backend <> '' then
+  begin
+    if EncOptions.Method <> 6 then
+      CmdError('--for goes with -m6');
+    { again: -l and --align may have come before it.  Given with --for, -l
+      is the shortest match it takes }
+    SetLongRangeBackend(EncOptions, Backend);
+    if (MinMatchArg > 0) and (MinMatchArg < 32) then
+      CmdError('-l is 32 or more with --for');
+    if MinMatchArg > 0 then
+      if (EncOptions.LrShort > 0) and (MinMatchArg < EncOptions.MinMatch) then
+        EncOptions.LrShort := MinMatchArg
+      else
+      begin
+        EncOptions.MinMatch := MinMatchArg;
+        EncOptions.LrShort := 0;
+      end;
+    if AlignArg > 0 then
+    begin
+      EncOptions.Align := AlignArg;
+      EncOptions.LrShortAlign := AlignArg;
+    end;
+    if WindowArg > 0 then
+      EncOptions.LrWindow := WindowArg;
+  end;
 end;
 
 function TOsrepCli.Run(const Args: array of string): LongInt;

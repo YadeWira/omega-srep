@@ -28,6 +28,15 @@
       anything (equal windows have equal hashes), so a complete filter gives
       the same matches as one that grows with the table.
 
+   Two additions to step 3 for the backend that comes after (both off when
+   their parameter is 0):
+   - short_min: repeats shorter than minlen, down to short_min, only when
+     `far` says that the backend cannot reach the source itself, and only
+     when their bytes are not cheap already (lr_cheap);
+   - rep_min: after a match, the same distance again within LR_REP_GAP
+     bytes, for repeats of rep_min bytes or more.
+   win and step then come from short_min, so the index is larger.
+
    In step 3 the input is either all in memory (`mem`) or read by position
    through a callback (`read`), so the encoder does not have to hold it: it
    keeps a window around the cursor and two small caches for the other side
@@ -47,6 +56,9 @@ typedef int (*osrep_lr_read_fn)(void *ctx, uint64_t pos, uint8_t *buf,
 typedef int (*osrep_lr_emit_fn)(void *ctx, uint64_t src, uint64_t dst,
                                 uint64_t len);
 
+/* 1 when the source is out of the backend's reach, 0 when it is not */
+typedef int (*osrep_lr_far_fn)(void *ctx, uint64_t src, uint64_t dst);
+
 /* u64 fields first, then pointers, then u32: no padding on 32 or 64 bits */
 typedef struct {
   uint64_t n;
@@ -58,7 +70,10 @@ typedef struct {
   uint32_t *table;        /* (1 << tbits) buckets of LR_BUCKET u32 */
   uint8_t *filter;        /* unused (osrep_lr_scan takes the filter) */
   uint8_t *buf;           /* buf_cap bytes, only with `read` */
+  osrep_lr_far_fn far;    /* only with short_min */
   uint32_t minlen, win, step, align, tbits, fbits;
+  uint32_t short_min, short_align;  /* short_min 0 = off */
+  uint32_t rep_min;                 /* 0 = off; 8 or more */
 } osrep_lr_params;
 
 #define OSREP_LR_ERR_READ (-1)
@@ -70,6 +85,10 @@ typedef struct {
 #define LR_WAYS 4u
 #define LR_BUCKET 6u   /* u32 words per bucket: 4 tags of 16 bits, 4 idx */
 #define LR_CHUNK0 4096u
+#define LR_REP_GAP 4096u   /* rep_min: how far after a match */
+#define LR_CHEAP_WARM 1024u   /* lr_cheap: bytes before the match it learns from */
+#define LR_CHEAP_BITS 12u
+#define LR_CHEAP_MIN 256u     /* least cost of a short match, 1/16 bytes */
 #define LR_BLOCK 32u    /* osrep_lr_scan: hashes computed a block ahead */
 #define LR_FAHEAD 8u    /* osrep_lr_feed, osrep_lr_filter_add: prefetch distance */
 #if defined(__GNUC__) || defined(__clang__)
@@ -509,6 +528,9 @@ uint64_t osrep_lr_scan(const uint8_t *d, uint64_t lo, uint64_t hi,
 typedef struct {
   lr_io io;
   uint64_t last_end, next_ins, skip_to, count;
+  uint64_t rep_q, last_dist;   /* rep_min: next position, 0 = no match yet */
+  uint32_t epoch;
+  uint32_t seen[1u << LR_CHEAP_BITS];   /* lr_cheap: epoch << 8 | byte */
 } lr_state;
 
 /* the size of the state that osrep_lr_begin and osrep_lr_feed take */
@@ -527,10 +549,18 @@ static lr_state *lr_st(void *st) {
 int osrep_lr_begin(void *state, const osrep_lr_params *pr) {
   lr_state *s = lr_st(state);
   lr_io *io = &s->io;
+  size_t k;
   if (pr->win == 0 || pr->step == 0 || pr->align == 0 ||
       pr->minlen < pr->win || pr->tbits == 0 || pr->tbits > 32)
     return OSREP_LR_ERR_ARG;
+  if ((pr->short_min &&
+       (pr->short_min < pr->win || pr->short_align == 0 || !pr->far)) ||
+      (pr->rep_min && (pr->rep_min < 8u || pr->short_align == 0)))
+    return OSREP_LR_ERR_ARG;
   s->last_end = s->next_ins = s->skip_to = s->count = 0;
+  s->rep_q = s->last_dist = 0;
+  s->epoch = 0;
+  for (k = 0; k < sizeof(s->seen) / sizeof(s->seen[0]); k++) s->seen[k] = 0;
   io->pr = pr;
   io->err = 0;
   io->cur.len = io->a.len = io->b.len = 0;
@@ -575,6 +605,101 @@ int osrep_lr_begin(void *state, const osrep_lr_params *pr) {
   return 0;
 }
 
+/* Hands a match on.  Returns 0 or OSREP_LR_ERR_EMIT. */
+static int lr_put(lr_state *s, uint64_t src, uint64_t dst, uint64_t len) {
+  const osrep_lr_params *pr = s->io.pr;
+  if (pr->emit(pr->ctx, src, dst, len) != 0) return OSREP_LR_ERR_EMIT;
+  s->count++;
+  s->last_end = dst + len;
+  /* no lookups until the end of the match; the windows it covers still go
+     into the table, as they come */
+  if (s->last_end > s->skip_to) s->skip_to = s->last_end;
+  s->rep_q = s->last_end;
+  s->last_dist = dst - src;
+  return 0;
+}
+
+/* 1 when a backend would code the len bytes at dst for less than
+   LR_CHEAP_MIN: each byte costs 1/16 when it is the one that followed the
+   same 3 bytes the last time, in the LR_CHEAP_WARM bytes before dst or in
+   the match, and 13/16 when not.  A match over such bytes gains nothing. */
+static int lr_cheap(lr_state *s, uint64_t dst, uint64_t len) {
+  lr_io *io = &s->io;
+  uint64_t q = dst > LR_CHEAP_WARM ? dst - LR_CHEAP_WARM : 0;
+  const uint64_t end = dst + len;
+  uint32_t h = 0, cost = 0, have = 0;
+  s->epoch++;
+  while (q < end) {
+    size_t c = end - q < 2048u ? (size_t)(end - q) : 2048u, i;
+    const uint8_t *d;
+    if (c > io->b.cap) c = io->b.cap;
+    d = lr_fetch(io, &io->b, q, c, c);
+    if (!d) return 0;
+    for (i = 0; i < c; i++, q++) {
+      if (have >= 3u) {
+        uint32_t *e = &s->seen[(h * 0x9E3779B1u) >> (32u - LR_CHEAP_BITS)];
+        const uint32_t v = (s->epoch << 8) | d[i];
+        if (q >= dst) {
+          cost += *e == v ? 1u : 13u;
+          if (cost >= LR_CHEAP_MIN) return 0;
+        }
+        *e = v;
+      } else {
+        have++;
+      }
+      h = ((h << 8) | d[i]) & 0xFFFFFFu;
+    }
+  }
+  return 1;
+}
+
+/* rep_min: the repeats at the distance of the last match that start in
+   [rep_q, upto], up to LR_REP_GAP bytes after it.  Returns 0 or an error. */
+static int lr_reps(lr_state *s, uint64_t upto) {
+  lr_io *io = &s->io;
+  const osrep_lr_params *pr = io->pr;
+  const uint64_t n = pr->n;
+  while (s->last_dist && s->rep_q <= upto &&
+         s->rep_q < s->last_end + LR_REP_GAP && s->rep_q + 8u <= n) {
+    const uint64_t z = s->rep_q, d = s->last_dist;
+    uint64_t lim = s->last_end + LR_REP_GAP, fl;
+    const uint8_t *x, *y;
+    size_t c, i, e;
+    if (lim > upto + 1u) lim = upto + 1u;
+    if (lim > n - 7u) lim = n - 7u;
+    c = (size_t)(lim - z) + 7u;
+    if (io->s.nslots && io->s.half >= 64u) {
+      if (c > io->s.half) c = io->s.half;
+      x = lr_src(io, z - d, c);
+    } else {
+      if (c > io->a.cap) c = io->a.cap;
+      x = lr_fetch(io, &io->a, z - d, c, c);
+    }
+    if (!x) return io->err;
+    y = lr_fetch(io, &io->b, z, c, c);
+    if (!y) return io->err;
+    e = c - 7u;
+#ifdef LR_WORDS
+    for (i = 0; i < e; i++)
+      if (*(const lr_u64u *)(x + i) == *(const lr_u64u *)(y + i)) break;
+#else
+    for (i = 0; i < e; i++)
+      if (lr_eq_fwd(x + i, y + i, 8u) == 8u) break;
+#endif
+    s->rep_q = z + i;
+    if (i == e) continue;
+    fl = lr_fwd(io, z + i - d, z + i, n - (z + i));
+    if (io->err) return io->err;
+    if (fl - lr_mod(fl, pr->short_align) >= pr->rep_min) {
+      if (lr_put(s, z + i - d, z + i, fl - lr_mod(fl, pr->short_align)) != 0)
+        return OSREP_LR_ERR_EMIT;
+    } else {
+      s->rep_q += fl;
+    }
+  }
+  return 0;
+}
+
 /* Takes the next `count` pairs of osrep_lr_scan, in position order (all of
    them, from every piece, with nothing left out or repeated).  Returns 0 or
    a negative OSREP_LR_ERR_*. */
@@ -590,10 +715,16 @@ int osrep_lr_feed(void *state, const uint64_t *rec, uint64_t count) {
     int pass = (int)(rec[2u * r] >> 63);
     if (r + LR_FAHEAD < count && (rec[2u * (r + LR_FAHEAD)] >> 63))
       LR_PREFETCH(lr_bucket(pr->table, pr->tbits, rec[2u * (r + LR_FAHEAD) + 1u]));
+    if (pr->rep_min && s->last_dist) {
+      const int e = lr_reps(s, q);
+      if (e) return e;
+    }
     if (pass && q >= s->skip_to) {
       uint32_t *b = lr_bucket(pr->table, pr->tbits, m);
       uint32_t tag = (uint32_t)m & 0xFFFFu;
-      uint64_t best_len = 0, best_src = 0, best_back = 0;
+      uint64_t best_len = 0, best_src = 0, best_back = 0, full;
+      uint64_t near_src = 0;   /* of the newest one that is long enough */
+      int near_set = 0;
       uint32_t w;
       for (w = 0; w < LR_WAYS; w++) {
         uint64_t p, fl, bl, blim;
@@ -609,22 +740,39 @@ int osrep_lr_feed(void *state, const uint64_t *rec, uint64_t count) {
         blim = q - s->last_end < p ? q - s->last_end : p;
         bl = lr_back(io, p, q, blim);
         if (io->err) return io->err;
+        if (!near_set && fl + bl >= pr->short_min) {
+          near_set = 1;
+          near_src = p - bl;
+        }
         if (fl + bl > best_len) {
           best_len = fl + bl;
           best_src = p - bl;
           best_back = bl;
         }
       }
+      full = best_len;
       best_len -= lr_mod(best_len, pr->align);
       if (best_len >= pr->minlen) {
-        uint64_t dst = q - best_back, end = dst + best_len;
-        if (pr->emit(pr->ctx, best_src, dst, best_len) != 0)
+        if (lr_put(s, best_src, q - best_back, best_len) != 0)
           return OSREP_LR_ERR_EMIT;
-        s->count++;
-        s->last_end = end;
-        /* no lookups until the end of the match; the windows it covers
-           still go into the table, as they come */
-        s->skip_to = end;
+      } else if (pr->short_min && full >= pr->short_min) {
+        const uint64_t dst = q - best_back, fwd_end = dst + full;
+        int take = 0;
+        full -= lr_mod(full, pr->short_align);
+        if (full >= pr->short_min && pr->far(pr->ctx, near_src, dst) &&
+            (near_src == best_src || pr->far(pr->ctx, best_src, dst))) {
+          const int c = lr_cheap(s, dst, full);
+          if (io->err) return io->err;
+          take = !c;
+        }
+        if (take) {
+          if (lr_put(s, best_src, dst, full) != 0) return OSREP_LR_ERR_EMIT;
+        } else if (fwd_end - win > q) {
+          /* the next positions would find the same repeat and refuse it
+             again: go on at its last window.  A match that starts before
+             that is still extended back. */
+          s->skip_to = fwd_end - win;
+        }
       }
     }
     if (q == s->next_ins * step) {
@@ -633,6 +781,13 @@ int osrep_lr_feed(void *state, const uint64_t *rec, uint64_t count) {
     }
   }
   return 0;
+}
+
+/* After the last pair: the repeats of rep_min after the last match.
+   Returns 0 or a negative OSREP_LR_ERR_*. */
+int osrep_lr_end(void *state) {
+  lr_state *s = lr_st(state);
+  return s->io.pr->rep_min ? lr_reps(s, s->io.pr->n) : 0;
 }
 
 /* the number of matches emitted so far */
