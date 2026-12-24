@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 0.2.1. The library
+**Normative.** This describes the command line of OSREP 1.0.0. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -238,7 +238,8 @@ a newer OSREP wrote it; a digest type this version lacks also gives 4.
 
 Prints `OSREP <version> (<date>)`. This is the version of the program, not of
 the format. The changes of each version are in `docs/release-<version>.md`.
-Every 0.x release is a pre-release; the first stable one is 1.0.0.
+1.0.0 is the first stable release: in 1.x the options and exit codes of this
+document keep their meaning (README, *Stability*).
 
 ## `--for`
 

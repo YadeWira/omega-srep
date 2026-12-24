@@ -1,6 +1,6 @@
 # OSREP — rumbo del proyecto
 
-**Revisado el 2026-12-24, con OSREP 0.2.1.** Resume qué está hecho, qué falta
+**Revisado el 2026-12-24, con OSREP 1.0.0.** Resume qué está hecho, qué falta
 para la 1.0.0 y qué tiene que decidir Wira. El plan original del 2026-11-10
 queda resumido al final. Las novedades de cada versión están en
 `docs/release-*.md`.
@@ -18,7 +18,7 @@ Ser mejor que:
 descomprimir, con el mismo corpus y el mismo backend. Los números van con
 fecha y versión en `docs/scoreboard.md`.
 
-## Hecho (0.2.1)
+## Hecho (1.0.0)
 
 - **Formatos:** v6 (`-m0`..`-m5`, `-dup`, congelado el 2026-12-24) y v7 (`-m6`,
   congelado en 0.0.15).
@@ -49,12 +49,17 @@ fecha y versión en `docs/scoreboard.md`.
   compresor de atrás, con el formato v7, también en las bibliotecas.
 - **OREP:** producto aparte, con sus propias versiones (`docs/orep.md`).
 
-## Falta para la 1.0.0
+## Para una 1.x
 
-- Que PArc, ytool y loly prueben la 0.2.1 (API 3, `--for`, ganchos de progreso).
+- El formato v8 (`docs/format-v8-draft.md`).
+- `-m6` más rápido y con menos memoria: SREP sigue siendo más rápido
+  (`docs/benchmarks.md`).
+- Comentarios de loly y PArc sobre la API; ytool probó la 0.2.1 sin fallos.
 
 ## Decisiones de Wira (2026-12-24)
 
+- La promesa de estabilidad de la serie 1.x es la del README, *Stability*. No
+  incluye que dos versiones escriban los mismos bytes.
 - El formato v8 queda para una 1.x (`docs/format-v8-draft.md`); la 1.0.0 no lo
   espera.
 - v6 y v7 quedan congelados, y toda la serie 1.x los lee.

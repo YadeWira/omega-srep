@@ -1,7 +1,8 @@
 # API embebible de `-m6` (`osrep_m6.pas`)
 
 **Desde 0.0.16 (2026-11-26).** Para programas que llevan OSREP adentro, como
-PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 0.2.1.
+PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 1.0.0. Desde esa versión la
+interfaz es estable en toda la serie 1.x (README, *Stability*).
 Es `-m6` (formato `.osr` v7, congelado) de memoria a memoria, en una unidad Pascal con los fuentes en C
 que se pueden copiar a otro repo, como `src/orep`. No reemplaza a
 `libosrep` (la librería con ABI de C de `docs/osrep-library.md`): es otra

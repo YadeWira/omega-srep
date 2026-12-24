@@ -1,7 +1,7 @@
 # The `.osr` v6 format
 
 **Normative.** This describes the v6 container as OSREP writes and reads it
-(checked against 0.2.1). OSREP has two formats of its own:
+(checked against 1.0.0). OSREP has two formats of its own:
 
 | format | magic | written by | spec |
 |---|---|---|---|

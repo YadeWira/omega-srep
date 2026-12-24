@@ -3,7 +3,7 @@
 This repository hosts two MIT-licensed products, each with its own release
 line:
 
-- **OSREP** (tags `vX.Y.Z`): an LZ77 preprocessor for `.osr` streams with
+- **OSREP** (tags `osrep-vX.Y.Z`; `v0.0.1` to `v0.2.1` before 1.0.0): an LZ77 preprocessor for `.osr` streams with
   huge dictionaries, described first below.
 - **OREP** (tags `orep-vX.Y.Z`): a one-pass streaming long-range dedup
   written for the PArc archiver as a replacement for FreeArc's REP; see
@@ -18,10 +18,9 @@ archiver. The final compression is a separate stage: a backend such as xz,
 zstd or `zpaq-std`. The code is Free Pascal, with C for the hot loops, and
 its license is MIT.
 
-**Status: 0.2.1 (2026-12-24), a pre-release.** Every 0.x release is a
-pre-release; 1.0.0 will be the first stable one. Read
-[Known limits](#known-limits) before you use it on data you cannot
-replace.
+**Status: 1.0.0 (2026-12-24), the first stable release.** [Stability](#stability)
+says what will not change in 1.x. Read [Known limits](#known-limits) before you
+use it on data you cannot replace.
 
 ```sh
 osrep file                      # -> file.osr (method -m6)
@@ -63,8 +62,28 @@ each with its date. What changed in each version is in
 | Linux x86_64 | natively |
 | Linux x86 | cross-built, run natively |
 | Linux ARM64 | cross-built, run under qemu |
-| Windows x64 and x86 | cross-built, run on Windows 10 and under Wine; Windows 7 SP1 in early 0.0.x releases |
-| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 0.2.1 has no macOS binary |
+| Windows x64 and x86 | cross-built, run on Windows 10, 7 SP1 and (x86) XP SP3, and under Wine |
+| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 1.0.0 has no macOS binary |
+
+### Stability
+
+For every 1.x release:
+
+- **Archives:** v6 and v7 are always read. Both formats are frozen.
+- **Command line:** the options and exit codes in `spec/cli.md` keep their
+  meaning. New ones may be added.
+- **C library:** the functions of `include/osrep.h`, their error codes and the
+  layout of `osrep_options` do not change. New functions may be added, and new
+  fields only in its `reserved` words.
+- **Pascal units:** the same for the interface of `osrep_m6.pas`, for
+  `OsrepRunArgs` and `osrep_run` in `osrep_cli.pas`, and for `OsrepSetHooks` and
+  `OsrepClearHooks` in `osrep_format.pas`. `TOsrepM6Params` may grow: fill it
+  with `OsrepM6ParamsDefault` or `OsrepM6ParamsFor` first. The other units are
+  internal.
+
+**Not promised:** that two versions write the same bytes for the same input and
+options. One version does, on every platform; a later one may compress better.
+The wording of messages may change too.
 
 ### Known limits
 
@@ -103,7 +122,7 @@ stream format (`spec/orep-format.md`, version 4, frozen on 2026-11-21).
   Compression time ties or wins, including TILIN.tar `-m1` with 4 threads
   (5.71 s, like REP, with less CPU); the decoder stage alone ties REP.
 - **Platforms:** Linux x86_64, x86 and ARM64; Windows x64 and x86 (tested on
-  Windows 10). macOS ARM64 support is theoretical: not tested.
+  Windows 10, 7 and XP). macOS ARM64 support is theoretical: not tested.
 - **Docs:** `docs/orep.md` (design, in Spanish), the release notes
   `docs/release-orep-0.0.1.md` … `docs/release-orep-0.0.14.md`, and the wiki
   page *OREP*.
