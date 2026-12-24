@@ -1,137 +1,200 @@
-# OSREP CLI contract (draft for phase 1)
+# The `osrep` command line
 
-OSREP is a **preprocessor**: the `.osr` file holds an LZ77 match/literal
-stream, not an entropy-coded archive. The final compression is a separate
-stage (a backend such as zpaq-std). The CLI calls the operation "compress"
-because it writes the `.osr` stream, but it does not add an entropy coder.
+**Normative.** This describes the command line of OSREP 0.1.2 and the changes after it. The library
+function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
+so all of it holds for them, except where it says "the program".
 
-This is the behaviour the new implementation must provide. Exact texts and
-exit codes are pinned by the new golden transcripts; this file defines the
-surface, not the wording.
+OSREP is a **preprocessor**. An `.osr` file holds matches and literals, not
+entropy-coded data; a backend (xz, zstd, zpaq, an archiver) does the final
+compression. "Compress" below means "write the `.osr`".
+
+The texts of messages are not part of this contract; the options, the output
+of `-i` and the exit codes are.
 
 ## Invocation
 
 ```
-  osrep [options] <input> [<output>]
-  osrep -d [options] <archive> [<output>]
-  osrep --verify <archive>
-  osrep -i <archive>
+osrep [-m0..-m6] [options] <input> [<output>]     compress
+osrep -d [options] <archive> [<output>]           decompress
+osrep --verify [options] <archive>                check without decoding
+osrep -i <archive>                                show the header's data
+osrep --version | -V
+osrep --help | -h
 ```
 
-Input `-` is stdin; output `-` is stdout. A missing output derives from the
-input name (`x` -> `x.osr`, `x.osr` -> `x`).
+- With a file name and no mode, it compresses.
+- Options and names may come in any order. One mode and one method per
+  command line; `-m<N>` counts as the compress mode. `--version` and `--help`
+  act as soon as they are read and exit with 0.
+- An unknown option is an error (2). The options that are accepted without
+  effect are listed under "srep's spellings".
+- Encoder options with `-d`, `--verify` or `-i` are an error (2).
 
-Encoding and decoding need to read their input more than once (`-m6` reads
-it twice, the v7 decoder reads the match table by position), so stdin is
-first copied into a seekable store: memory up to 32 MiB, and beyond that a
-temporary file. `--temp=DIR` puts that file in `DIR` (default: the
-system's temporary directory; a `DIR` that does not exist is a command-line
-error). The file is deleted when the run ends, also after an error, and by
-the system if the process dies (unlinked right after it is created on Unix,
-`FILE_FLAG_DELETE_ON_CLOSE` on Windows). `-dup` keeps its whole input in
-memory either way.
+### Names
 
-An output that is the input file itself (the same file under any name: a
-`./` prefix, a hard or symbolic link, another case on Windows), or for `-d`
-the archive itself, is a command-line error (2), refused before anything is
-read or written (since 0.0.20; before, `-dup`, `-m1` and `-m2` replaced the
-input with its archive).
+- Input `-` is stdin and output `-` is stdout.
+- Without an output name:
+  - compress: `x` gives `x.osr`;
+  - `-d`: `x.osr` gives `x` (the suffix in any case), and any other name `x`
+    gives `x.out`;
+  - with stdin as the input, stdout.
+- With no names at all, and stdin and stdout both a pipe or a file (not a
+  terminal or a device such as `/dev/null`), it compresses stdin to stdout,
+  or with `-d` decompresses it.
 
-`--align=`, `--seed=` and `--temp=` may also be written with one dash
-(`-align=`, `-seed=`, `-temp=`), as in srep (since 0.0.20). One method
-(`-m0`..`-m6`) and one mode (encode, `-d`, `--verify`, `-i`) per command
-line. `-tN`, `-bN`, `-lN`, `-cN` and `-aN` take the number only when a digit
-follows the letter: anything else (`-tempx`) is an unknown option.
+### Input rules
 
-srep's method spellings are accepted (since 0.0.21): `-m0f`..`-m5f` and
-`-m0o`..`-m5o` are `-m0`..`-m5` (OSREP's v6 archives have one container,
-Future-LZ, so the suffix changes nothing), and `-mx` is `-m5`.
+- **The input is already an `.osr`** (v6 or v7, by its first four bytes, also
+  on stdin): error 2, unless `--recompress` is given.
+- **The input changes while it is compressed** (its size or modification time
+  differs at the end): error 3, and the output is deleted.
+- **stdin** is copied to memory up to 32 MiB, and beyond that to a temporary
+  file, since both encoding and decoding need to go back in their input. The
+  file goes to `--temp=DIR` or the system's temporary directory. The system
+  deletes it even if the process dies.
 
-An input that already is an OSREP archive (v6 or v7, by its first bytes,
-also on stdin) is a command-line error (2); `--recompress` compresses it
-anyway (since 0.0.21).
+### Output rules
 
-A file input that changes while it is being compressed (its size or
-modification time differs at the end) is an I/O error (3), and the output is
-deleted: `-m6` reads its input twice, and a file written to meanwhile gave an
-archive of neither version (since 0.0.21).
-
-The `osrep` program (not the library) deletes the output file it is writing
-when it is ended by Ctrl+C, SIGTERM or SIGHUP (Windows: Ctrl+C, Ctrl+Break,
-closing the console), and reopens a closed stdin, stdout or stderr on the
-null device before anything else, so that no file it opens takes that number
-(since 0.0.21).
-
-## Format
-
-v6 only (`OSR6`). There is no `--format=v4|v5`; OSREP does not write or read
-the SREP v1-v5 containers. `--format=v6` may be accepted as a no-op for
-scripts, but the default and only writer is v6.
+- **The output is the input itself**, under any name (a link, another path,
+  another case on Windows): error 2, before anything is read or written.
+- **An existing output file is replaced without asking, but only when the new
+  one is complete** (since 0.1.2). The new one is written next to it as
+  `<name>.<pid>-<n>.tmp` and then takes its name and permissions, so both need
+  room until the end. A symbolic link is followed. A file with several hard
+  links or of another user, or in a folder where no file can be created, is
+  written in place; `-d` then verifies the archive first. A file that cannot
+  be written is error 3.
+- **When a compress or `-d` fails**, what it wrote is deleted. What went to
+  stdout cannot be undone.
+- The program (not the library) also deletes it when it is ended by Ctrl+C,
+  SIGTERM or SIGHUP (Windows: Ctrl+C, Ctrl+Break, closing the console). After
+  SIGKILL or a power cut the `.tmp` file can stay.
+- The program reopens a closed stdin, stdout or stderr on the null device
+  before anything else.
 
 ## Methods
 
-- `-m0`: a stored v6 stream (no LZ, no dedup); with `-dup` it becomes
-  dedup + store.
-- `-m1`: fixed-window content-defined deduplication (48-byte rolling hash,
-  8 KiB average); the unique chunks are stored, not LZ-parsed.
-- `-m2`: order-1 content-defined deduplication (the zpaq CDC parameters:
-  4 KiB minimum, ~64 KiB average, 520 KiB maximum); the unique chunks are
-  stored.
-- `-m3`: greedy hash-chain match finder.
-- `-m4`: the same finder with one-byte lazy matching.
-- `-m5`: lazy matching and a deeper chain (twice the `-a` depth, capped at
-  256). The v6 match stream is free, so the LZ methods write the same
-  format; only the parse changes.
-- `-m6`: long-range method for a backend (xz, zstd, zpaq). One pass over the
-  whole input finds every repeat of at least `-l` bytes (default 512; values
-  under 32 mean 512) anywhere earlier in the file, with a global index; the
-  length of each match is a multiple of 16. Writes format v7
-  (`format-v7.md`). Reads the input by position (stdin goes to a temporary
-  file first); `-t` sets the threads that hash it (below), `-a` and `-mem`
-  do not apply, and it does not combine with `-dup`.
+| method | what it does | format |
+|---|---|---|
+| `-m0` | stores the blocks | v6 |
+| `-m1` | removes duplicate chunks (fixed-window chunker), stores the rest | v6 |
+| `-m2` | removes duplicate chunks (order-1 chunker), stores the rest | v6 |
+| `-m3` | LZ77 inside each block, greedy | v6 |
+| `-m4` | as `-m3`, with one-byte lazy matching | v6 |
+| `-m5` | as `-m4`, with twice the `-a` depth (at most 256) | v6 |
+| `-m6` | long range: repeats at any distance in the input | v7 |
 
-`-m1` and `-m2` write a `DUPR` meta (exact duplicate chunks removed) and store
-the unique body; `-m3`..`-m5` write the LZ stream. `-dup` is a pre-pass that
-deduplicates before any `-m*`; with `-m3`..`-m5` it combines CDC and LZ. `-d`
-restores the original automatically, and `-i` prints `original_size` (the
-deduplicated body) and `restored_size` (the input).
+**Default: `-m6`.** With `-dup` and no method it is `-m3`.
 
-## Threads
+There is no option to choose the format: the method decides it. OSREP does
+not write or read SREP's containers.
 
-`-tN` sets the encoder's worker threads: `0` = automatic (up to 8), `1` =
-one thread, up to 64. Blocks are encoded independently and written in order,
-so the `.osr` is byte-identical for every `N`; only the time changes. With
-`-m6` the threads hash the input by pieces (256 KiB) and the matches are
-then picked in order on one thread, so the `.osr` is byte-identical for
-every `N` there too; past 8 threads the time hardly changes.
+- **`-m1`** cuts where a 48-byte rolling hash is under 2^64 / 8192, between
+  4,096 and 520,192 bytes per chunk.
+- **`-m2`** cuts with zpaq's order-1 hash (about 64 KiB on average), with the
+  same limits.
+- **`-dup`** removes duplicate chunks before the method: with the chunker of
+  `-m1` for `-m1` and that of `-m2` for the rest. `-m1` and `-m2` imply it.
+  It does not combine with `-m6` (error 2). `-d` restores the input by
+  itself.
+- **`-m6`** is meant for a backend behind it. For xz, zstd or `zpaq -m5` use
+  its defaults; for `zpaq -m1`, `-l64 --align=1`; without a backend,
+  `-l32 --align=1`. `-a` and `-mem` have no effect on it.
 
-## Memory budget
+## Encoder options
 
-`-memN` caps the encoder's memory. A bare number is megabytes (`-mem128`);
-`kb`/`mb`/`gb` suffixes are accepted (`-mem192mb`). The encoder lowers the
-block size (and, if needed, the worker count) to stay under the cap, so a
-budgeted archive is valid but has more, smaller blocks.
+Sizes take `k`/`kb`, `m`/`mb`, `g`/`gb` (powers of 1024, any case) or `b` for
+bytes. Numbers are decimal, or hexadecimal with `0x`. `-t`, `-b`, `-l`, `-c`
+and `-a` are recognised only when a digit follows the letter.
 
-The block size is chosen for the automatic maximum of 8 workers and does not
-depend on `-t`, so `-mem` keeps the byte-identical-for-every-`N` guarantee.
+| option | default | meaning |
+|---|---|---|
+| `-b<N>` | 8 MiB | block size. A bare number is **megabytes**. At least 4 KiB, under 2 GiB |
+| `-l<N>` | 512 with `-m6`, else 4 | minimum match, in bytes. Under 4 means 4; with `-m6`, under 32 means 512 |
+| `-c<N>` | 1 | `-m3`..`-m5`: insert one position in N. `-m6`: index a window every N bytes; 1 means the default, `-l / 2` |
+| `-a<N>[/M]` | 16 | hash chain depth, `-m3`..`-m5`. `M` is ignored |
+| `-t<N>` | 0 | threads: 0 is one per CPU up to 8; more than 64 means 64 |
+| `-mem<N>`, `-mem=<N>` | no limit | memory budget, `-m3`..`-m5`. A bare number is megabytes |
+| `--align=<N>` | 16 | `-m6`: match lengths are multiples of N (1 to 4096) |
+| `--seed=<N>` | 0 | number the digest's seed is made from |
+| `-hash-` | | no digest; also `-hash=none` |
+| `-hash=<name>` | `vhash` | `vhash`, `vmac` and `on` are VHASH-128; `none` and `-` are no digest |
+| `-dup` | off | remove duplicate chunks first |
+| `--recompress` | off | accept an input that is an `.osr` |
 
-The budget models the LZ tables (`-m3`..`-m5`). `-m0`..`-m2` store the body
-and allocate none of them, and `-dup`/stdin still buffer the whole input,
-which `-mem` does not bound. A budget too small for one 64 KiB block is a
-command line error (2).
+`-c` is not srep's `-c`: there it is the length of the dictionary's chunks.
 
-## Options kept from the old contract
+**Threads.** The archive is the same byte for byte with any `-t`. `-m0` to
+`-m5` encode whole blocks at the same time. `-m6` hashes the input in
+parallel and picks the matches on one thread.
 
-`-lN`, `-cN`, `-bN`, `-aN[/M]`, `-ia-`/`-ia+`, `-hash=NAME`, `-tN`, `-vN`,
-`-bar`, `--seed=N`, `-sN`, `-delete`, `-index=`, `-temp=`, `-mmap`/`-nommap`,
-`-slp`/`-slp+`/`-slp-`, `-mBYTES`.
+**Memory budget.** `-mem` rounds the block size down to a power of two and
+halves it, to 64 KiB at the least, until 8 threads fit in the budget. It then
+runs as many threads as fit. The block does not depend on `-t`, so the
+archive does not either. A budget too small for one thread with a 64 KiB
+block is an error (2). It counts the tables of `-m3` to `-m5`, not the input
+that `-dup` holds. It has no effect with the other methods.
 
-The new implementation may reject an option it does not implement yet, but it
-must not silently ignore it.
+## Decoder options
 
-## `-i` output
+`-M<N>` (with `-d` or `--verify`; a bare number is megabytes) sets a memory
+limit for decoding. `-mem<N>` with `-d` or `--verify` means the same, as in
+srep; `-M` wins if both are given.
 
-`-i <archive>` prints one `key=value` per line, no paths:
+- An archive that needs more is refused with exit code 3. v7 is measured
+  before anything is written. v6 stops at the first block or window that
+  passes the limit, so stdout may already have data.
+- It counts the decoding buffers: the kept pages, the window and the block.
+  It does not limit the size of the output, nor count a `-dup` body.
+- `--verify` accepts it, but needs little memory and never applies it.
+
+## Options for both
+
+| option | meaning |
+|---|---|
+| `--temp=<DIR>` | directory for the copy of stdin. A missing directory is an error (2) |
+| `-v`, `-v1` | at the end, one line on stderr with the sizes, the time and the speed |
+| `-v2` | also a progress line on stderr, every half second |
+| `-v0` | nothing (the default) |
+| `-delete` | delete the input after success |
+
+- `-v` never changes the output. `--verify` and `-i` ignore it. The line is
+  `OSREP: <in> -> <out> bytes (<pct> %), <s> s, <rate> MiB/s`, where `<pct>`
+  is the size of the archive relative to the plain data, and the rate is that
+  of the plain data. The progress line is rewritten in place with a carriage
+  return.
+- `-delete` works with compress and `-d`, and needs named files. After a
+  compress the archive is first decoded and compared with the input byte for
+  byte; if they differ, the input is kept and the exit code is 3.
+
+`-align=`, `-seed=`, `-temp=`, `-recompress` and `--delete` are also
+accepted.
+
+## srep's spellings
+
+Accepted so that a srep command line runs:
+
+| spelling | effect |
+|---|---|
+| `-m0f`..`-m5f`, `-m0o`..`-m5o` | `-m0`..`-m5` |
+| `-mx` | `-m5` |
+| `-V`, `--decompress`, `--info` | `--version`, `-d`, `-i` |
+| `-s-` | `-v0` |
+| `-s`, `-s+`, `-s<X.Y>` | `-v2` |
+| `-s<N>`, `-rem...`, `-ia`, `-ia-`, `-mmap`, `-slp`, `-slp+`, `-slp-`, `-pc[N]` | none: accepted and ignored |
+
+Any other srep option is unknown (error 2): for example `-ia+`, `-index=`,
+`-nommap`, `-bar`, `-v3`, `--format=`.
+
+## `--verify`
+
+Checks the structure and every CRC without decoding. It does not recompute
+the digests or rebuild the data (`format-v6.md` §2.3, `format-v7.md`). It
+prints nothing when the archive is good; the exit code tells.
+
+## `-i`
+
+Prints one `key=value` per line on stdout after a first line, with no paths:
 
 ```
 OSREP v6
@@ -145,56 +208,41 @@ hash_id=N
 hash_size=N
 ```
 
-`restored_size` is printed only when the `-dup` flag is set: in that case
-`original_size` is the deduplicated body and `restored_size` is the final
-output. This is the phase-1 contract; the new golden fixes it.
+- The first line is `OSREP v6` for v7 archives too, so it does not tell the
+  format.
+- `max_match` is the header field where OSREP writes its block size.
+- `restored_size` appears only in archives with a dup meta. It is the size of
+  the input, and `original_size` is then that of the deduplicated body.
+- `stat_size` is the size of the match records (v6) or of the match table
+  (v7).
+- `-i` checks the header, the footer and, in v7, the match table. It does not
+  read the blocks.
 
 ## Exit codes
 
-- `0`: success.
-- `2`: command line error.
-- `3`: input/output error.
-- `4`: bad data (damaged archive, failed `--verify`).
+| code | meaning |
+|---:|---|
+| 0 | success |
+| 2 | command line error |
+| 3 | input/output error, out of memory, or over the `-M` limit |
+| 4 | damaged data, or not an archive this version reads |
 
-When `-d` or an encode fails, the output file it created is deleted (since
-0.0.19; before, a partial file was left). Output to `-` is not undone.
+A program ended by a signal has the signal's own status; on Windows, 130.
 
-`-v` (or `-v1`) writes one line to stderr when the command ends well:
-`OSREP: <in> -> <out> bytes (<pct> %), <s> s, <rate> MiB/s`, where `<in>` is
-what was read (the input, or the archive for `-d`), `<out>` what was
-written, `<pct>` the archive's size as a share of the plain data's, and the
-rate is that of the plain data. `-v2` also rewrites a progress line
-(`OSREP:  42 %  3.0 s`, ended by a carriage return) every half second while
-it works, and ends it with a new line when the command ends, also after an
-error. `-v0` is the default (nothing). `-v` never changes the archive or the
-output, and `--verify` and `-i` ignore it (since 0.0.22).
+An archive in a later format (`OSR8`, `OSR9`) gives 4 and a message that says
+a newer OSREP wrote it; a digest type this version lacks also gives 4.
 
-`-b<N>` without a unit is megabytes, as in srep (`-b32` = 32 MB); bytes are
-written with `b` (`-b65536b`); a block under 4 KiB is a command-line error
-(since 0.0.23; before, a bare number was bytes).
+## `--version`
 
-`-M<N>` (with `-d`; MB, or `kb`/`mb`/`gb`) refuses an archive whose decode
-needs more memory, with exit code 3 and no output: a v7 archive is measured
-before anything is written (the pages kept for later matches, the block and
-their arrays), a v6 one when its block or streaming window would pass it.
-srep's `-mem<N>` with `-d` is the same limit. `--verify` checks the block
-CRCs without decoding and needs little memory (since 0.0.23).
+Prints `OSREP <version> (<date>)`. This is the version of the program, not of
+the format. The changes of each version are in `docs/release-<version>.md`.
+Every 0.x release is a pre-release; the first stable one is 1.0.0.
 
-As srep, with no file names and stdin and stdout both a pipe or a file (not
-a terminal or a device such as `/dev/null`), `osrep` encodes (or with `-d`
-decodes) stdin to stdout. srep's `-V`, `--decompress`, `--info`, `-s-`
-(quiet), `-s`, `-s+`, `-s<X.Y>` (= `-v2`) are accepted; `-s<N>` (srep's
-stdin size), `-rem...`, `-ia-`, `-mmap`, `-slp[+|-]` and `-pc[N]` are
-accepted and ignored. `-delete` deletes the input after success: after an
-encode only once the archive decodes to the input, compared byte for byte;
-it needs named files (since 0.0.23).
+## Known limits
 
-## Version
-
-`--version` prints `OSREP <version> (<date>)`. The OSREP line starts at
-`0.0.1`; phase 0 is `OSREP 0.0.1 (2026-11-10)`, the v6 MVP was `0.0.2`,
-`0.0.3` was the m1-m5/dup/threads checkpoint, `0.0.4` added the native CDC,
-match finder and CRC-32C, `0.0.5` tuned `-m1` to 8 KiB chunks, `0.0.6` added stdin and stored `-m0`, `0.0.7` shipped Windows x86/x64, `0.0.8` fixed Windows stdin/stdout, `0.0.9` added Linux ARM64 and macOS ARM64, `0.0.10` added Linux x86, `0.0.11` added the 32-byte hash for large `-l`,
-`0.0.12` added the `-mem` budget, `0.0.13` the block-wise decoder, `0.0.14` the streaming decoder and the
-temporary-file `-dup` restore, `0.0.15` `-m6` and v7, `0.0.16` the embeddable `-m6`
-API, `0.0.17` `--temp` and stdin over 32 MiB in a temporary file, `0.0.18` a faster `-m6` encoder with `-t` threads, `0.0.19` `osrep_run` (the command line as a library function) and `-dup`/`-m1`/`-m2` to a pipe, `0.0.20` refused an output that is the input and took `-align=`/`-seed=`/`-temp=` with one dash, `0.0.21` refused an input that changes or already is an archive, cleaned up on Ctrl+C and took srep's `-mNf`/`-mNo`/`-mx`, `0.0.22` added `-v`/`-v2` (a summary and a progress line), `0.0.23` the decode limit `-M`, `-delete` and srep's no-name form and spellings, `0.1.0` a faster and smaller `-m6` encoder and threads on macOS, `0.1.1` threads in the embeddable `-m6` API, `0.1.2` inputs of 2 GiB and more with `-m1`, `-m2` and `-dup`, and a failed run that leaves an existing output as it was, and the first stable release is `1.0.0`. Every 0.x release is a pre-release.
+- **`-m1`, `-m2` and `-dup` hold the whole input in memory.** Up to 0.1.1 they
+  wrote a wrong archive, with exit code 0, from 2 GiB of input on.
+- **`--verify` does not rebuild the data**: `-d` can still refuse an archive
+  that it accepts.
+- **`-l`, `-c` and `-a` of 4 GiB or more** are silently reduced modulo 2^32.
+- **A directory as the input** gives "No such file or directory" (exit 3).

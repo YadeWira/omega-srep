@@ -1,113 +1,79 @@
 # OSREP — rumbo del proyecto
 
-**Decisión de Wira, 2026-11-10.** Primero se termina **el proyecto**: el
-preprocesador, el formato, el CLI y el motor de deduplicación. Las librerías
-(`libosrep`, el plugin de 7-Zip, la integración con PJA y con zpaq-std) quedan
-**congeladas** hasta que Wira diga que se empieza con ellas.
+**Revisado el 2026-12-24, con OSREP 0.1.2.** Resume qué está hecho, qué falta
+para la 1.0.0 y qué tiene que decidir Wira. El plan original del 2026-11-10
+queda resumido al final. Las novedades de cada versión están en
+`docs/release-*.md`.
 
 ## Meta
 
 Ser mejor que:
 
-- **SREP 3.93a** (Bulat Ziganshin), el preprocesador LZ77 de referencia.
-- **Omega SREP 3.0.0**, el proyecto anterior y su formato v6.
-- El **deduplicador de zpaq-std / zpaqfranz**: fragmentación por contenido,
-  SHA-1, tabla `HT`/`HTIndex` y bloques `h`/`i`/`d`.
+- **SREP 3.93a** (Bulat Ziganshin), el preprocesador LZ77 de referencia;
+- **REP** (FreeArc);
+- **Omega SREP 3.0.0**, el proyecto anterior y su formato v6;
+- el **deduplicador de zpaq-std / zpaqfranz**.
 
-"Mejor" se mide, no se afirma: ratio, tiempo de compresión, tiempo de
-descompresión, memoria y, en dedup, tamaño del archivo multi-versión y
-velocidad. Los números van en `docs/benchmarks.md` (o el informe que lo
-reemplace) y se repiten en cada release.
+"Mejor" se mide, no se afirma: tamaño, tiempo y memoria, al comprimir y al
+descomprimir, con el mismo corpus y el mismo backend. Los números van con
+fecha y versión en `docs/scoreboard.md`.
 
-## Qué entra en "terminar el proyecto"
+## Hecho (0.1.2)
 
-1. **Formato y lector v6**
-   - Leer los v6 de Omega SREP 3.0.0, `--verify`, `-i`, `-dup` de lectura.
-   - Fuzz, corrupción, CRC, digest y límites de memoria.
-2. **CLI completo** (hecho en lo esencial)
-   - `-m0..-m5`, `-b`, `-l`, `-c`, `-a`, `-hash=`, `--seed`, `-dup`,
-     stdin/stdout (`-`), `-i`, `-t`.
-   - Queda revisar opciones históricas que se aceptan y se ignoran.
-3. **Encoder**
-   - `-m3` actual y los métodos que hagan falta para igualar/superar a SREP:
-     `-m4`, `-m5`, y una estrategia de bloques/diccionario propia.
-   - `-dup` de escritura (el lector ya existe).
-   - Determinismo, `-hash-`, tamaños de bloque y semilla.
-4. **Deduplicación**
-   - Dedup de stream de OSREP (`-dup`/`DUPR`) completo.
-   - Diseño del fragmentador/dedup por contenido que después usará zpaq-std:
-     CDC, hash, tabla e índice. La integración se hará al final, pero el
-     motor se diseña y se mide ahora.
-5. **Rendimiento**
-   - Benchmarks contra SREP 3.93a y Omega SREP 3.0.0 con el mismo corpus y
-     el mismo backend.
-   - C/asm para CRC, hashes y copias; medir antes y después.
-6. **Calidad**
-   - Corpus fijo, pruebas de round-trip, determinismo, fuzz, valgrind,
-     corrupción y límites.
-   - Documentación y presentación honestas: qué está hecho y qué no.
+- **Formatos:** v6 (`-m0`..`-m5`, `-dup`) y v7 (`-m6`, congelado en 0.0.15).
+  Se leen los dos, y también los v6 de los fixtures de Omega SREP 3.0.0.
+- **Métodos:** `-m0`..`-m6`, `-dup`. El default de la CLI es `-m6` desde
+  0.0.15.
+- **CLI:** contrato en `spec/cli.md`. Incluye stdin/stdout, `-t`, `-mem`,
+  `-M`, `-v`, `-delete`, `--temp`, `--recompress` y muchas opciones de srep.
+- **Memoria:** encoder `-m6` por posición (0.0.15; búfer de 8 MiB desde
+  0.1.0), decoder v6 por bloques o por ventana (0.0.13 y 0.0.14) y decoder v7
+  por páginas (0.0.15).
+- **C nativo:** chunkers, match finders, CRC-32C y el NH de VHASH, cada uno
+  con su referencia en Pascal.
+- **Para otros programas:** `libosrep` con `osrep_run` (0.0.19), el plugin de
+  7-Zip, y las unidades Pascal `osrep_m6.pas` (0.0.16, con hilos desde 0.1.1)
+  y `osrep_cli.pas`.
+- **zpaq-std:** el fragmentador de OSREP existe como parche experimental
+  (`docs/zpaq-osrep-mode.md`).
+- **Fallos con pérdida de datos** que encontró la auditoría del 2026-12-24:
+  corregidos en 0.1.2 (`docs/release-0.1.2.md`).
+- **Archivos hostiles** (después de 0.1.2): los tamaños se comprueban antes de
+  reservar memoria y el trabajo está acotado (`tests/hostile.sh`,
+  `tests/fuzz_v6.sh`).
+- **CI** (después de 0.1.2): Linux x86_64, x86 y ARM64, y Windows x64 y x86.
+- **OREP:** producto aparte, con sus propias versiones (`docs/orep.md`).
 
-## Fuera de alcance por ahora
+## Falta para la 1.0.0
 
-- `libosrep` y su ABI C: existen y se mantienen compilando, pero no se
-  amplían.
-- El plugin de 7-Zip/7-Zip-zstd: existe como prueba, no se sigue puliendo.
-- PJA, la familia PJA/PMPA/PRA/PPA/PAIA y `pack*`.
-- La integración con zpaq-std/zpaqfranz: primero el motor, después se
-  coordina con su agente.
+- El formato v8, si Wira aprueba el diseño. Los lectores siguen leyendo v6 y
+  v7.
+- Que `-i` muestre el formato real.
+- Cerrar los huecos de la ABI de C (`docs/osrep-library.md` §2).
+- Una prueba automática con archivos de más de 4 GiB (`tests/big_2gib.sh`
+  llega a 2 GiB; `tests/osrep_m6_big.sh` es manual).
+- Volver a medir: `docs/benchmarks.md` y `docs/vs.md` son del 2026-11-10 y
+  2026-11-11, anteriores a `-m6`.
 
-## Orden de trabajo
+## Decisiones pendientes de Wira
 
-1. **Línea base** (hecha): medir OSREP 0.0.2 `-m3` contra SREP 3.92 y Omega
-   SREP 3.0.0 en el corpus y en `real64.bin`. Números en
-   `docs/benchmarks.md`.
-2. **Cerrar el encoder**: métodos y opciones que falten, con la meta de
-   igualar o superar el ratio de SREP sin perder más tiempo del aceptable.
-3. **Dedup por contenido**: `-m1`/`-m2` hechos. Con el mismo backend en un
-   corpus real, `-m1` + zpaq da 12,23 MB contra 15,29 MB de zpaq solo;
-   `-m2` empata y `-dup -m5` empeora. Fase 0 del fragmentador hecha: los
-   cortes de OSREP coinciden con zpaq-std en 5 archivos y en los corpus
-   multi-versión (1775 + 503 fragmentos). El modo exacto usa la API en
-   `add2_scan` y da archivos byte a byte idénticos al baseline; el modo
-   OSREP da 37–45 % menos en `-m1` y hasta 17,7 % en `-m5`
-   (`docs/zpaq-osrep-mode.md`). El parche de entrega está hecho (switch `-osrep`,
-   EXPERIMENTAL, `-fragment N` da el promedio). Falta zpaqfranz y el
-   empaquetado.
-4. **Benchmarks de dedup** contra zpaq-std/zpaqfranz (mismo corpus
-   multi-versión; tamaño y tiempos).
-5. **C/asm y memoria**: C/asm hechos; `-mem` en 0.0.12, decoder por bloques
-   en 0.0.13, streaming para cross-block y `-dup` con archivo temporal en
-   0.0.14 (210 MB → 42 MB; `-dup` 3,2 GB → 42 MB; cross-block 5 MB).
-6. **Release 0.0.x** con los números y las limitaciones.
-7. **Recién entonces**: librería, 7-Zip, PJA y zpaq-std, cuando Wira lo pida.
+- Cuándo se congela v6, y qué formatos promete leer toda la serie 1.x.
+- Qué hacer con los puntos abiertos de `spec/format-v6.md` §8.
+- Si `libosrep` entra en la promesa de estabilidad de la 1.0.0.
 
-## Estado actual (para no confundirse)
+Decidido: la versión estable es la 1.0.0 con el tag **`osrep-v1.0.0`** (Wira,
+2026-12-24), porque `v1.0.0` ya existe y es del proyecto anterior.
 
-- Lector v6 y encoder `-m3`: funcionando; tests `v6_read` y `v6_encode`.
-- `libosrep` L0/L1 parcial y plugin de 7-Zip: congelados, no se amplían.
-- `-dup` de escritura: implementado (CDC orden-1, meta `DUPR`); el lector
-  ya lo restauraba.
-- `-m1`/`-m2`: implementados (dedup de ventana fija y CDC orden-1, cuerpo
-  stored); `-m3`/`-m4`/`-m5` son los métodos LZ.
-- `-m4`/`-m5`: implementados (lazy y cadena más profunda); el ratio y el
-  tiempo están en `docs/benchmarks.md`.
-- Benchmarks contra SREP/Omega SREP: línea base hecha en `docs/benchmarks.md`.
-- Checkpoints: `0.0.3` (`-m1..-m5`, `-t`, `-dup`) y `0.0.4` (CDC, match
-  finder y CRC nativos; hash16 para `-m4/-m5`).
-- Codificación paralela de bloques (`-tN`): hecha; el `.osr` no cambia.
-- Presupuesto de memoria (`-memN`): hecho en 0.0.12; el bloque se elige
-  para 8 hilos y no depende de `-t`. `-mem128` da 84 MB y +1,4 % de ratio.
-- Decoder por bloques: 0.0.13; `-d` de `real64.bin` baja de 210 MB a 42 MB.
-- Streaming Future-LZ (0.0.14) para archivos con matches que cruzan bloques:
-  ventana deslizante, 5 MB en un sintético de 64 MiB.
-- `-dup`: body > 32 MiB se restaura desde un archivo temporal; 3,2 GB/11,9 s
-  → 42 MB/1,13 s.
-- C/asm: CDC, match finder y CRC-32C nativos, verificados contra Pascal;
-  hash de 32 bytes para `-m4/-m5` con `-l >= 32`. Windows x86/x64 cruza y
-  pasa round-trip bajo wine, Windows 10 y Windows 7 SP1; Linux x86 se cruza
-  y pasa nativo; Linux ARM64 se cruza y pasa qemu; macOS ARM64 en GitHub
-  Actions. Con `-l64 -c8 -a32` el ratio empata/gana a Omega `-m4`, pero el
-  tiempo sigue por detrás; `-c64` no es comparable porque en SREP/Omega `-c`
-  es el largo de chunk L, no un stride.
-- Dedup por contenido para zpaq: diseñado en `docs/zpaq-dedup-study.md`,
-  no implementado.
+## Plataformas
+
+Linux x86_64, x86 y ARM64, y Windows x64 y x86. **macOS es soporte teórico,
+sin probar** (decisión de Wira, 2026-12-23).
+
+## Historia: el plan del 2026-11-10
+
+Wira decidió terminar primero el preprocesador, el formato, la CLI y el motor
+de dedup, y dejar **congeladas** la librería, el plugin de 7-Zip y las
+integraciones (PJA y su familia, zpaq-std). Después se añadió a la librería
+lo que pidieron programas concretos: la API embebible de `-m6` (0.0.16, para
+PArc) y `osrep_run` (0.0.19, para ytool). Las funciones que ya había
+conservan su firma desde 0.0.14.

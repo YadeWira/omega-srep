@@ -1,170 +1,173 @@
-# Formato `.osr` v7 — OSREP
+# The `.osr` v7 format
 
-**Estado: congelado en OSREP 0.0.15 (2026-11-16).** Lo escribe `-m6` (el
-método de largo alcance y el default de la CLI) y lo leen el decoder,
-`--verify`, `-i` y la biblioteca. Los demás métodos siguen escribiendo v6
-(`format-v6.md`). Todo lector posterior tiene que decodificar igual los
-archivos de `tests/fixtures/v7/` (sha256 fijos en su `manifest.tsv`). Un
-cambio incompatible lleva otro número de versión y otro magic; lo que el
-encoder decide (sección final) puede cambiar sin tocar el formato.
+**Normative. Frozen in OSREP 0.0.15 (2026-11-16).** v7 is what `-m6` writes,
+the long-range method and the default of the command line. `-d`, `--verify`,
+`-i`, `libosrep` and the embeddable unit `osrep_m6.pas` read it. The other
+methods write v6 (`format-v6.md`).
 
-## Por qué un v7
-
-`-m6` busca repeticiones en todo el archivo con un índice global. En v6 los
-registros de cada bloque van entre el digest y los literales, ordenados por
-`source`. Con un backend detrás (xz, zstd, zpaq), los dos detalles cuestan:
-
-- los registros intercalados cortan el contexto de los literales cada 8 MiB
-  y el contexto de los registros entre sí;
-- el orden por `source` comprime peor que el orden por `destination`.
-
-Medido con `xz -9` sobre la salida de `-m6 -l512` (mismos matches): en el
-historial de zpaq-std, v6 da 5.426.756 bytes. Con la tabla aparte en columnas
-y por destino da 5.407.576 (−0,35 %) y con largos múltiplos de 16 da
-5.401.136, contra 5.417.412 de REP 1 GB.
-
-Las columnas son varints y no enteros de ancho fijo: con `-l64`, la tabla del
-historial ocupa 513.687 bytes en varints contra 1.127.367 en anchos fijos, y
-`zpaq -m1` (un LZ77 sin modelo de contexto) deja 7.903.216 contra 7.999.138;
-con xz la tabla también sale más chica (314.044 contra 319.552). Como el encoder de `-m6` ya conoce
-todos los matches antes de escribir, la tabla entera puede ir al principio.
+Every later reader must decode the archives in `tests/fixtures/v7/` to the
+same bytes (their sha256 are in its `manifest.tsv`). An incompatible change
+takes another version number and another magic. What the encoder chooses (last
+sections) may change without touching the format.
 
 ## Layout
 
 ```
-header (28 bytes)             igual que v6, con magic "OSR7" y version 7
-seed (seed_size bytes)        igual que v6
+header (28 bytes)              as v6, with magic "OSR7" and version 7
+seed (seed_size bytes)         as v6
 match table (stat_size bytes)
-  match_count    u64
-  gap[count]      varint LEB128 cada uno
-  length[count]   varint LEB128 cada uno
-  distance[count] varint LEB128 cada uno
-  table_crc      u32   CRC-32C de todo lo anterior de la tabla
-bloque 1 .. bloque N
-  literal_bytes  u32
-  origsize       u32
-  statsize       u32   = 0 siempre
-  block_crc      u32   CRC-32C de digest || literales
-  digest         hash_size bytes (sobre los origsize bytes reconstruidos)
-  literales      literal_bytes bytes
-footer (36 bytes)             igual que v6; stat_size = tamaño de la tabla
+  match_count      u64
+  gap[count]       varint each
+  length[count]    varint each
+  distance[count]  varint each
+  table_crc        u32   CRC-32C of the table before this field
+block 1 .. block N
+  literal_bytes    u32
+  origsize         u32
+  statsize         u32   always 0
+  block_crc        u32   CRC-32C of digest || literals
+  digest           hash_size bytes (over the origsize reconstructed bytes)
+  literals         literal_bytes bytes
+footer (36 bytes)              as v6; stat_size = the size of the table
 ```
 
-- Header: `flags` tiene que ser 0 (v7 no lleva meta de `-dup` todavía);
-  `max_match` guarda el tamaño de bloque, como v6.
-- Footer: `meta_offset` y `meta_size` en 0; `blocks_crc` es la cadena de los
-  `block_crc` en orden, como v6.
-- Los CRC son los de v6 (§2.5 de `format-v6.md`); los hashes de digest, la
-  tabla de §2.6.
+- Integers and varints are those of v6 (`format-v6.md` §1, `payload.md` §1).
+- Header (`format-v6.md` §2.1): `flags` must be 0, since v7 has no dup meta.
+  `max_match` holds the encoder's block size and is informative.
+- Footer (`format-v6.md` §2.3): `meta_offset` and `meta_size` are 0.
+  `blocks_crc` is the CRC-32C of the `block_crc` values, in order.
+- The CRC parameters are in `format-v6.md` §2.5, the digests and seeds in
+  §2.6. The note there about digests that are not implemented holds for v7
+  too.
 
-## Semántica de la tabla
+## The match table
 
-Los matches están en orden de destino y no se pisan en destino:
+Matches are in destination order and do not overlap in the destination:
 
 ```
 prev_end = 0
-para cada i en 0 .. match_count-1:
+for each i in 0 .. match_count-1:
     dst_i    = prev_end + gap_i
     src_i    = dst_i - distance_i
     prev_end = dst_i + length_i
 ```
 
-Las tres columnas van una después de la otra, `match_count` varints cada una,
-y terminan justo antes de `table_crc`. Reglas: `length ≥ 1`, `distance ≥ 1`, `distance ≤ dst` (la fuente no queda
-antes del inicio) y `dst + length ≤ original_size`. `distance < length` es
-válido (copia solapada, byte a byte). Un match puede cruzar bordes de bloque
-en destino y su fuente puede estar en cualquier bloque anterior o en el
-mismo.
+The three columns follow each other, with `match_count` varints each, and end
+exactly where `table_crc` starts. Rules:
 
-## Bloques
+- `length >= 1` and `distance >= 1`;
+- `distance <= dst`: the source is not before the start of the data;
+- `dst + length <= original_size`;
+- `distance < length` is valid: the copy is byte by byte and repeats what it
+  has just written.
 
-El bloque `k` cubre `[block_start, block_start + origsize)` de la salida
-(`block_start` es la suma de los `origsize` anteriores). Sus literales son los
-bytes de ese rango que ningún match cubre, en orden. El decoder recorre el
-bloque: dentro de un match copia desde `src + (pos - dst)`; fuera, toma
-literales. `literal_bytes` tiene que consumirse exacto.
+A match may cross block boundaries, and its source may be in any earlier
+block or in the same one.
 
-## Lo que hace el decoder con la memoria
+## Blocks
 
-Conoce todos los matches antes del primer bloque, así que de lo ya escrito
-guarda solo las páginas (4 KiB; más grandes si la salida pasa de 16 GiB) de
-las que todavía copia algún match: la página `k` hace falta hasta el mayor
-fin (`dst + length`) de los matches cuya fuente la toca, y se guarda solo
-mientras ese fin quede más allá del bloque actual. El bloque actual se
-decodifica en su propio búfer. La tabla no se guarda: se lee del archivo con
-tres cursores (uno por columna, 64 KiB cada uno), una pasada para el cálculo
-de páginas y otra al decodificar, y los literales y el digest de cada bloque
-se leen directo a su lugar (el CRC del bloque se calcula al pasar). Cuesta
-~24 bytes por página de la salida (fin, puntero, lista de liberación), el
-búfer de un bloque y las páginas vivas: 7 MB de páginas en el tar de juegos
-de 584 MB, donde guardar desde la fuente pendiente más vieja pedía 427 MB.
-RSS medido (2026-11-16, `tools/scoreboard/v7-decoder-ram-2026-11-16.log`):
-12–62 MB con `-l512` y 25–70 MB con `-l32 --align=1`, contra 26–65 y
-25–96 MB con la tabla en arreglos. No depende de que la salida se pueda
-releer (sirve para stdout); sí de que el archivo se pueda leer por
-posición.
+Block `k` covers `[block_start, block_start + origsize)` of the output, where
+`block_start` is the sum of the `origsize` before it. Its literals are the
+bytes of that range that no match covers, in order. The decoder goes through
+the block: inside a match it copies from `src + (pos - dst)`; outside, it
+takes literals. `literal_bytes` must be consumed exactly.
 
-## Rechazos
+## Rejection rules
 
-Además de los de v6: `table_crc` distinto; `match_count` mayor que lo que
-cabe (`(stat_size − 12) / 3`); un varint mal formado o bytes de más entre la
-última columna y el CRC; un match fuera de las reglas de arriba; un
-bloque con `statsize ≠ 0` o con más literales que bytes; literales que
-sobran o faltan; matches después del último bloque; `flags ≠ 0`.
+Those of v6 that apply (header, footer, CRCs, counts, sizes, digests), and:
 
-El decoder suma los `origsize` de los headers de bloque y comprueba que
-caben en el área de bloques **antes** de reservar nada que dependa de
-`original_size` (páginas y sus arreglos): un header con CRC válido pero un
-`original_size` falso no puede hacerle reservar páginas enormes. Un varint
-no mínimo (`80 00`) se acepta: decodifica al mismo valor.
+- `flags != 0`;
+- a table under 12 bytes or that does not fit before the footer;
+- `table_crc` does not match;
+- `match_count` over `(stat_size - 12) / 3`, the most that fit;
+- a varint that is malformed or over 64 bits, or bytes between the last
+  column and `table_crc`;
+- a match that breaks a rule above;
+- a block with `statsize != 0`, or with more literals than `origsize`;
+- literals missing or left over.
 
-`tests/fuzz_v7.sh` (2026-11-16) muta archivos v7 sabiendo su estructura
-(campos de la tabla, del header y de los bloques, con los CRC recalculados
-para llegar a las validaciones de fondo) y corre `-d` y `--verify` en un
-build con chequeos de rango (`-Cr -Ct -CR`). Encontró el reparto de páginas
-de arriba y una cuenta de páginas que daba la vuelta con `original_size`
-cerca de 2^64; 20.000 casos limpios después del arreglo.
+A varint that is not minimal (`80 00`) is accepted.
 
-## Por qué la tabla va entera y no por segmentos (medido 2026-11-16)
+`--verify` checks the table completely (CRC, columns and match rules), every
+block CRC, the sizes and the footer. It does not rebuild the data, so it does
+not check that the literals fit the matches, nor the digests.
 
-La tabla entera al principio obliga a conocer todos los matches antes de
-escribir. Se midió si convenía partirla (`tools/scoreboard/v7-table-ram-2026-11-16.log`):
+A decoder should check that the blocks' `origsize` add up to `original_size`
+before it allocates anything sized by `original_size`: a header with a valid
+CRC can hold a false size. The literals plus the match lengths must also be
+exactly `original_size`. OSREP checks both first.
 
-- **Cuánto pesa.** Con `-l512` hay a lo sumo ~100 matches por MB de entrada
-  (juegos; el historial ~54): ≈ 2,4 MB por GB en el encoder (24 bytes por
-  match) y ≈ 3 MB por GB en el decoder. Con `-l32 --align=1`, hasta ~6.000
-  por MB (silesia): ≈ 145 MB por GB en el encoder y ≈ 175 MB por GB en el
-  decoder.
-- **No es lo que limita al encoder.** Su índice cuesta 13–26 bytes por
-  ventana indexada (una cada `-l/2` bytes): 52–104 MB por GB con `-l512` y
-  0,8–1,6 GB por GB con `-l32`, 20–40 veces la lista de matches.
-- **En el decoder se resuelve sin cambiar el formato.** Las columnas se
-  leen con tres cursores sobre la tabla tal como está en disco (hecho, ver
-  arriba), y el cálculo de páginas es una pasada más.
-- **Partirla cuesta.** Con un segmento de tabla delante de cada S bytes de
-  salida, mismos matches: con S = 16 MiB, de −0,05 a +0,12 %; con 64 MiB,
-  de −0,07 a +0,14 % (historial con zstd), del orden del margen contra
-  los rivales. Y no le sirve al decoder por sí sola: para soltar páginas
-  necesita saber qué matches futuros las leen, que es justo lo que da la
-  tabla entera.
+## Decoder memory (not part of the format)
 
-Conclusión: la tabla se queda entera. La memoria del decoder con `-l32` se
-bajó en la implementación, no en el formato.
+The decoder knows every match before the first block. Of the data already
+written it keeps only the pages (4 KiB; larger for outputs over 16 GiB) that
+a match still has to read: page `k` is kept until the largest `dst + length`
+of the matches whose source touches it. The current block is decoded in its
+own buffer. The table is not kept: it is read from the archive through one
+64 KiB cursor per column. So the memory is:
 
-## Lo que el encoder de `-m6` decide (no es formato)
+- about 24 bytes per page of the output;
+- one block;
+- the live pages, which **depend on the data**: an input with many distant
+  repeats needs many of them.
 
-- `-l` mínimo de match (default 512); ventana de hash y paso del índice =
-  `-l/2`; `-c` cambia el paso.
-- El encoder no guarda la entrada entera: el buscador lee por posición
-  (`pread`) a través de un búfer fijo (ventana alrededor del cursor con
-  historia, caché de fuentes por bloques y dos cachés de comparación), y una
-  segunda pasada lee los bloques para sacar los literales. La memoria es ese
-  búfer más el índice (≈ 16–32 bytes por ventana indexada, `n / paso`) y la
-  lista de matches. Por eso la entrada tiene que poder releerse; stdin se
-  guarda en memoria antes.
-- Largo de cada match múltiplo de `--align` (default 16): los bytes que
-  siguen a un match quitado conservan su posición módulo 16, que modelan los
-  backends (los `pb` de LZMA, el código x86). En `mozilla` de silesia, un tar
-  de ejecutables, pasa de +1,5 % a −0,1 % contra xz solo. Con un LZ77 sin
-  modelo de posición (`zpaq -m1`) la alineación cuesta 0,1–0,9 % y conviene
-  `--align=1`.
+Measured:
+
+- 2026-11-16, the code of 0.0.15
+  (`tools/scoreboard/v7-decoder-ram-2026-11-16.log`): peak RSS of 12-62 MB
+  with `-l512` and 25-70 MB with `-l32 --align=1` on the scoreboard corpora
+  (up to 584 MB).
+- 2026-12-24, 0.1.0: 2.2 GB for a 4.5 GB input made of concatenated files
+  with its second half reordered, so that most repeats are far apart.
+
+The archive has to be readable by position; the output does not, so it can
+be a pipe. `-M<N>` (`cli.md`) refuses an archive that needs more memory than
+the limit. The embeddable unit decodes into the caller's buffer, reads the
+sources from there and keeps no pages.
+
+## What the `-m6` encoder chooses (not part of the format)
+
+- **Minimum match** `-l` (default 512; values under 32 mean 512). The window
+  that is hashed is `-l / 2` bytes. One window is indexed every `-l / 2`
+  bytes, or every `-c` bytes if `-c` is over 1.
+- **Match lengths are multiples of `--align`** (default 16). The bytes after
+  a removed match keep their position modulo 16, which some backends model
+  (LZMA's `pb`, x86 code). For a plain LZ77 behind (`zpaq -m1`) or no backend
+  use `--align=1`.
+- **Block size** `-b` (default 8 MiB). It does not change the matches.
+- **Memory.** The input is read by position, not held whole: through a buffer
+  of 8 MiB with `-l512` and more, 32 MiB from `-l128` and 64 MiB below that
+  (larger with a very long `-l`).
+  An input no larger than the buffer is held in memory. To this add the index
+  (14 to 28 bytes per indexed window), the match list (24 bytes per match)
+  and the hashes in progress of each thread.
+- **Two passes.** The finder reads the input, and then the blocks are read
+  again for their literals, so the input must be seekable. The command line
+  first copies stdin to memory, or to a temporary file over 32 MiB.
+
+## Why v7 is laid out this way (informative, measured 2026-11-15/16)
+
+- **A separate table, in destination order.** In v6 the records sit between
+  the digest and the literals of each block, in source order. Both cost with
+  a backend behind. With `xz -9` over `-m6 -l512` of the zpaq-std history
+  tar, with the same matches: v6 gives 5,426,756 bytes; the separate table in
+  columns, 5,407,576 (-0.35 %); with lengths that are multiples of 16,
+  5,401,136. REP with a 1 GB dictionary gave 5,417,412.
+- **Varints instead of fixed widths.** With `-l64` the table of that input
+  takes 513,687 bytes in varints and 1,127,367 in fixed widths. After
+  `zpaq -m1` the total is 7,903,216 against 7,999,138, and after xz the table
+  alone is 314,044 against 319,552.
+- **One table instead of segments**
+  (`tools/scoreboard/v7-table-ram-2026-11-16.log`). A segment for every
+  16 MiB of output changed the final size by -0.05 to +0.12 %, and for every
+  64 MiB by -0.07 to +0.14 %. The match list is not what limits the encoder's
+  memory (the index is 20 to 40 times larger), and the decoder needs to know
+  the later matches to drop pages.
+
+## Tests that pin the format
+
+- `tests/v7_longrange.sh`: round trips, the native code against the Pascal
+  reference, and the six frozen archives of `tests/fixtures/v7/`.
+- `tests/fuzz_v7.sh`: mutates archives with knowledge of their structure,
+  with the CRCs made right again, on a build with range checks.
+- `tests/osrep_m6.sh`: the embeddable unit against the command line.

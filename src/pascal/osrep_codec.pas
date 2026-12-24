@@ -14,7 +14,7 @@ uses
   SysUtils, Classes, osrep_format, osrep_encoder, osrep_decoder, osrep_dedup;
 
 const
-  OsrepApiVersion = 1;
+  OsrepApiVersion = 2;
 
   { osrep.h error codes }
   OsrepOk = 0;

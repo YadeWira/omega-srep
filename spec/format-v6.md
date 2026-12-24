@@ -1,379 +1,322 @@
-# Formato `.osr` v6 — OSREP (normativo)
+# The `.osr` v6 format
 
-**Estado: normativo para OSREP (2026-11-10).** Es el **único** contenedor de
-OSREP: se escribe y se lee v6. El encoder nuevo puede elegir otros matches,
-pero este layout no cambia. El layout de los records está en `payload.md`;
-las menciones a v5/v4 en este documento son la procedencia del payload, no
-objetivos de compatibilidad.
+**Normative.** This describes the v6 container as OSREP writes and reads it
+(checked against 0.1.2). OSREP has two formats of its own:
 
-## 0. Decisiones acordadas
-
-| tema | propuesta |
-|---|---|
-| Base del payload | el de v5 (header, bloques autocontenidos, records varint, meta `DUPR`, footer) |
-| Integridad nueva | **CRC-32C por bloque** sobre los bytes tal como quedan en disco + **`blocks_crc`** en el footer (CRC de los CRC de bloque, en orden) |
-| `--verify` | pasa a ser completo: con el CRC por bloque no hace falta descomprimir para detectar daño en un bloque guardado |
-| Lectura | v6 de OSREP y los v6 de Omega SREP 3.0.0; **no** v1–v5 |
-| Escritura | v6, único formato |
-| `-dup` | mismo diseño CDC y mismo meta, adentro y con CRC |
-| Compatibilidad | **no** hay compatibilidad con SREP; el formato es propio |
-| Determinismo de CPU | **el hash de frontera de CDC deja de depender de SSE4.2**: v6 fija una sola ruta (propuesta: la polinomial) y el mismo input da el mismo archivo en x86, x86-64, ARM64 y Windows |
-| Congelamiento | a partir de OSREP 1.0 el layout no cambia; la spec y la golden son la definición |
-
-## 1. Plataformas soportadas
-
-Esta es la matriz que OSREP 1.0 tiene que construir, publicar y verificar:
-
-| sistema | arquitectura | estado hoy | cómo se verifica |
+| format | magic | written by | spec |
 |---|---|---|---|
-| Linux | x86_64 | se distribuye | nativo |
-| Linux | i386 | construido y validado, se publica en 3.0.0 | nativo (binario estático) |
-| Linux | aarch64 | construido y validado (con la ruta polinomial de CDC) | `qemu-user` + VM ARM64 |
-| Windows | x86_64 (Win7 SP1 o superior) | se distribuye | Win7 real |
-| Windows | i386 (Win7 SP1 o superior) | se distribuye | Win7 real |
-| macOS (11 o superior) | arm64 | construido y validado en CI (2026-11-10) | `macos-15` de GitHub Actions, FPC 3.2.2 nativo, `core` + artefacto |
+| v6 | `OSR6` | `-m0`..`-m5`, `-dup`, and `libosrep`'s `osrep_compress*()` | this file and `payload.md` |
+| v7 | `OSR7` | `-m6`, the default of the command line | `format-v7.md` |
 
-Fuera de la matriz: BSD, Windows anteriores a 7, macOS x86 y cualquier target
-sin compilador de FPC 3.2.2. La 3.0.0 no promete nada que no esté en esta
-tabla.
+Every reader in OSREP reads both, except the embeddable `-m6` unit
+(`osrep_m6.pas`), which reads v7 only. v7 takes the header, the seed, the
+footer, the CRC and the digests from this file.
 
-**Toolchain (hecho el 2026-10-20):** el cross propio
-(`/mnt/IA_LAB/agentes/osrep/fpc-cross/`) ahora tiene `ppcross386` con las RTL
-y paquetes de i386-linux y `ppcrossa64` con los de aarch64-linux, construidos
-desde la fuente oficial de FPC 3.2.2 (`PROCEDENCIA.md` tiene los comandos).
-`pascal/build.sh` construye los cinco targets. Lo que falta es publicar los
-assets en la 3.0.0; el código ya está.
+**Freeze status:** v7 is frozen. v6 is not declared frozen yet; that is a
+pending decision of the project owner. The pinned archives in
+`tests/fixtures/v6/` and `tests/fixtures/v6-new/` must keep decoding.
 
-## 2. Qué cambia en el archivo
+Section numbers are stable: the source code refers to them.
+
+## 1. Conventions and scope
+
+- Integers are little-endian and unsigned. `u8`, `u32` and `u64` are 1, 4 and
+  8 bytes. `varint` is the LEB128 of `payload.md` §1.
+- Offsets count from the first byte of the archive.
+- An archive is one file or one stream from start to end: header, seed,
+  blocks, optional dup meta, footer. The reader needs a seekable input,
+  because the footer is at the end.
+- OSREP reads the v6 archives in `tests/fixtures/v6/`, written by Omega SREP
+  3.0.0. It does not read or write SREP's containers or the formats v1 to v5.
+- "Corrupt" means that a reader must reject the archive (exit code 4 in the
+  command line, `OSREP_E_DATA` in the library).
+
+## 2. Layout
+
+```
+header        28 bytes                    §2.1
+seed          seed_size bytes             §2.6 (0 without a digest)
+block 1 .. block N                        §2.2
+dup meta      meta_size bytes             §2.8 (only with flags bit 0)
+footer        36 bytes                    §2.3
+```
+
+There are no bytes between these parts.
 
 ### 2.1. Header
 
-Igual al de v5 salvo `version = 6` y un bit de flags nuevo:
-
 ```
-magic          u32   "OSR6"
-version        u8    = 6
-flags          u8    bit0 = meta de -dup; el resto, rechazado
-hash_id        u8
-hash_size      u8    (derivado de hash_id; 0 = sin digest)
-max_match      u32
+magic          u32   "OSR6" (bytes 4F 53 52 36)
+version        u8    6
+flags          u8    bit 0 = the archive has a dup meta; other bits 0
+hash_id        u8    the digest, §2.6
+hash_size      u8    digest bytes per block; 0 = no digest
+max_match      u32   the encoder's block size (see below)
 block_count    u32
-original_size  u64
-header_crc     u32   CRC-32C de los 24 bytes anteriores
+original_size  u64   sum of the blocks' origsize
+header_crc     u32   CRC-32C of the 24 bytes before it
 ```
 
-### 2.2. Bloque
+- `max_match` is informative. OSREP writes its block size there. Other
+  encoders may not (the Omega SREP 3.0.0 fixtures hold other values), so a
+  reader must not derive the block size from it.
+- With `-dup`, `original_size` is the size of the deduplicated body, not that
+  of the input (§2.8).
+- An empty input has `block_count` 0 and `original_size` 0.
 
-El bloque de v5 más un CRC sobre su payload. El header del bloque queda:
+### 2.2. Block
 
 ```
-literal_bytes   u32
-origsize        u32
-statsize        u32
-block_crc       u32   CRC-32C de todo lo que sigue en el bloque:
-                             digest (hash_size) || records (statsize) || literales
+literal_bytes  u32
+origsize       u32   bytes this block adds to the output
+statsize       u32   bytes of match records
+block_crc      u32   CRC-32C of the payload: everything below
+digest         hash_size bytes      §2.6
+records        statsize bytes       §2.7
+literals       literal_bytes bytes
 ```
 
-El orden de los campos dentro del payload no cambia (digest, records,
-literales). El CRC cubre **exactamente los bytes que quedan en el archivo**, no
-los datos reconstruidos: es lo que permite verificarlo sin descomprimir, y lo
-que hoy falta cuando `literal_bytes == origsize` (bloque guardado sin
-comprimir).
+`block_crc` covers exactly the bytes stored in the archive, not the
+reconstructed data, so damage is found without decoding.
+
+`block_start`, used below, is the sum of the `origsize` of the blocks before.
 
 ### 2.3. Footer
 
 ```
-magic          u32   "OSRF"
-block_count    u32
-stat_size      u64
-meta_offset    u64
-meta_size      u32
-blocks_crc     u32   CRC-32C de la concatenación de los block_crc, en orden
-footer_crc     u32   CRC-32C de los 32 bytes anteriores
+magic          u32   "OSRF" (bytes 4F 53 52 46)
+block_count    u32   the same as in the header
+stat_size      u64   sum of the blocks' statsize
+meta_offset    u64   offset of the dup meta; 0 without one
+meta_size      u32   bytes of the dup meta; 0 without one
+blocks_crc     u32   CRC-32C of all block_crc values, in order (4 bytes each)
+footer_crc     u32   CRC-32C of the 32 bytes before it
 ```
 
-**El digest del archivo entero no va.** Los hashes del proyecto son
-*one-shot* (`MD5(Data)`, `VmacCompute(V, M)`, etc.): no hay forma de calcular
-el digest de los datos originales mientras se leen de un stream sin escribir
-un hash incremental nuevo. Y no hace falta para la integridad: el digest por
-bloque ya cubre la reconstrucción de ese bloque (el decoder lo verifica), y
-`blocks_crc` ata la secuencia al footer. Un digest global solo agregaría un
-número para comparar contra `sha256sum`, no detección. Si en el futuro se
-quiere ese número, se agrega en un v7 con su hash incremental.
+There is no digest of the whole file. Each block's digest covers its own
+data, and `blocks_crc` ties the sequence of blocks to the footer.
 
-`--verify` sin descomprimir valida header, footer, meta y **cada CRC de
-bloque**, incluidos los bloques guardados sin comprimir (el agujero de A6).
+**Verifying without decoding** (`osrep --verify`) checks the header, the
+footer, the sizes and counts, every `block_crc`, `blocks_crc`, and the dup
+meta's magic, version and CRC. It does not read the records, recompute the
+digests or walk the dup chunk table, so an archive built wrongly but with
+right CRCs passes `--verify` and is rejected by `-d`.
 
-### 2.4. Determinismo entre CPUs (nuevo en v6)
+### 2.4. Determinism
 
-Hoy `-m1`/`-m2` eligen el hash de frontera del CDC según la CPU: con SSE4.2
-usan el CRC32C por hardware y sin SSE4.2 caen en un hash polinomial
-(`cdc.pas:68`, `is_x86_feature_detected!("sse4.2")` en el Rust, y lo mismo el
-C++). **Las dos rutas escriben archivos distintos para el mismo input y las
-mismas opciones.** En la práctica: un x86 sin SSE4.2 y un ARM64 dan otro
-archivo que un x86 con SSE4.2, con los mismos bytes de entrada. **Implementado
-el 2026-11-10:** al escribir v6, el encoder llama a `CdcForcePoly` y toma
-siempre la polinomial; v4/v5 conservan la elección por CPU para no cambiar sus
-archivos.
+The same input, options and seed give the same archive on every platform and
+with any number of threads. In particular, the chunk boundaries of `-m1`,
+`-m2` and `-dup` do not depend on the CPU: there is one boundary hash and no
+CPU detection. Code that uses CPU instructions (CRC-32C with SSE4.2) must
+give the same values as the portable code.
 
-Eso es incompatible con "mismo input, mismo archivo" entre las plataformas de
-§1, y no se puede parchear sin cambiar el formato. v6 lo fija: **una sola
-ruta de frontera, sin detección de CPU** (propuesta: la polinomial, que ya está
-probada contra el Rust con `OSREP_CDC_POLY=1`). `OSREP_CDC_POLY` deja de ser
-una perilla de prueba y pasa a ser el comportamiento único; el CRC por
-hardware queda como una optimización interna **solo** si da exactamente los
-mismos bytes (no es el caso hoy, así que no se usa).
+### 2.5. CRC-32C parameters
 
-### 2.5. CRC-32C: parámetros
+Every CRC in v6 and v7 is a CRC-32C (Castagnoli) with:
 
-Todos los CRC de v6 son **CRC-32C (Castagnoli)** con:
+- reflected polynomial `0x82F63B78`;
+- initial value `0`;
+- no final XOR;
+- the least significant bit of each byte first.
 
-- polinomio reflejado `0x82F63B78`,
-- valor inicial `0`,
-- sin XOR final,
-- bytes procesados del bit menos significativo al más significativo.
+This is **not** the common CRC-32C, which starts at and ends with an XOR of
+`0xFFFFFFFF`: those values do not match. With these parameters a CRC can be
+continued over consecutive buffers by passing the previous value as the
+initial one. `blocks_crc` starts at 0.
 
-`Crc32cUpdate(crc, buf, len)` encadena sin reiniciar. `header_crc` cubre los
-24 bytes anteriores del header; `block_crc` cubre `digest || records ||
-literales` tal como están en disco; `footer_crc` cubre los 32 bytes anteriores
-del footer; `blocks_crc` es la cadena de los `block_crc` en orden, empezando en
-0. No es el CRC-32C "de catálogo" (init/xorout `0xFFFFFFFF`): con esos
-parámetros ningún CRC de los archivos v6 coincide.
+### 2.6. Block digest and seed
 
-### 2.6. Digest por bloque
+The digest covers the `origsize` reconstructed bytes of the block (with
+`-dup`, bytes of the deduplicated body). A decoder recomputes it and rejects
+a difference.
 
-El payload de un bloque es `digest (hash_size) || records (statsize) ||
-literales`. El digest cubre los `origsize` bytes **reconstruidos** del bloque
-(para `-dup`, el cuerpo ya deduplicado; el post-paso de `-dup` restaura la
-entrada después). El decoder lo recalcula al reconstruir el bloque y rechaza
-la diferencia con exit 4. `--verify` no descomprime, así que **no** recalcula
-el digest: valida el `block_crc`, que cubre los bytes del digest tal como están
-en disco.
+| `hash_id` | algorithm | `hash_size` | `seed_size` | OSREP |
+|---:|---|---:|---:|---|
+| 0 | MD5 | 16 | 0 | not implemented |
+| 1 | none | 0 | 0 | writes (`-hash-`) and reads |
+| 2 | SHA-1 | 20 | 0 | not implemented |
+| 3 | SHA-512 | 64 | 0 | not implemented |
+| 4 | VHASH-128 | 16 | 32 | writes (default) and reads |
+| 5 | SipHash-2-4 | 8 | 16 | not implemented |
 
-| `hash_id` | algoritmo | digest | seed |
-|---:|---|---:|---:|
-| 0 | MD5 | 16 | 0 |
-| 1 | desactivado | 0 | 0 |
-| 2 | SHA-1 | 20 | 0 |
-| 3 | SHA-512 | 64 | 0 |
-| 4 | VHASH-128 (VMAC) | 16 | 32 |
-| 5 | SipHash-2-4 | 8 | 16 |
+- `hash_size` 0 means "no digest": there are no digest bytes and no seed, and
+  `hash_id` is ignored. OSREP writes `hash_id` 1.
+- Any other `hash_size` must be the one in the table for that `hash_id`;
+  otherwise the archive is corrupt.
+- The seed follows the header. Its size comes from this table; it is not
+  stored.
+- "Not implemented": `-d` and `--verify` stop with "digest type not
+  supported" (exit 4; `OSREP_E_UNSUPPORTED` in the library). `-i` still
+  shows the archive.
 
-El seed va después del header del archivo, `seed_size` bytes (derivado de la
-tabla). Para SipHash, los 16 bytes del seed.
+`hash_id` 4 is **VHASH-128 without a nonce**, from the public VMAC
+implementation (Ted Krovetz, Wei Dai), not the complete VMAC: `vmac()` adds a
+nonce and gives another tag. The parameters are `VMAC_KEY_LEN` = 256 (the key
+is the 32 seed bytes), `VMAC_TAG_LEN` = 128 and `VMAC_NHBYTES` = 4096. The
+digest is the two 64-bit words that `vhash` returns, each little-endian. The
+length tweak is `(len mod 4096) * 8`. Test vector: `text.bin` (4 MiB, from
+`tests/golden/inputs.sh`) with the seed in the fixture `text-m3.osr` gives
+`94303bebcecb2d284461e5972eebbaf0`.
 
-`hash_id = 4` es el **VHASH-128 sin nonce** del VMAC de referencia, no el MAC
-completo: `vmac_gen_tag`/`vmac` agregan un nonce y dan otro tag. Parámetros
-fijos: `VMAC_KEY_LEN = 256` (la clave son los 32 bytes del seed),
-`VMAC_TAG_LEN = 128`, `VMAC_NHBYTES = 4096`, y se usa la función `vhash` (sin
-nonce) de la implementación pública de Krovetz/Wei Dai. El tag son los dos
-QWord de `vhash` en little-endian, 16 bytes; el tweak de largo es
-`len8 = (len mod 4096) * 8`. Un vector de control: `text.bin` (4 MiB) con el
-seed del fixture `text-m3.osr` da `94303bebcecb2d284461e5972eebbaf0`.
+### 2.7. Match records: Future-LZ
 
-`hash_size = 0` significa "sin digest": no hay bytes de digest ni seed, y el
-`hash_id` se ignora. Cualquier otro `hash_size` tiene que coincidir con la
-tabla; si no, el archivo se rechaza.
-
-### 2.7. Semántica de los records: Future-LZ
-
-La lista de un bloque es una secuencia de triples LEB128 **sin signo**:
+The records of a block are a sequence of varint triples that fills `statsize`
+bytes exactly; there is no count and no end marker:
 
 ```
-skip       varint   avance del puntero de source desde el record anterior
-length     varint   largo del match
-distance   varint   destination - source
+skip       varint   advance of the source pointer
+length     varint   match length, at least 1
+distance   varint   destination - source, at least 1
 ```
 
-Semántica (Future-LZ), con `block_start` la posición del bloque en la salida:
+Matches are stored in **source** order, in the block their source starts in
+or in an earlier one:
 
 ```
-running_skip = 0
-para cada record, en el orden del archivo (ordenado por source):
+running_skip = 0                     (in every block)
+for each record:
     running_skip = running_skip + skip
     source       = block_start + running_skip
     destination  = source + distance
 ```
 
-El `skip` se suma **antes** de calcular `source`: el primer record de un bloque
-con `skip=512` tiene `source = block_start + 512`, no `block_start`.
+`skip` is added **before** `source` is computed: a first record with
+`skip` = 512 has `source` = `block_start` + 512.
 
-Los records están guardados en orden de `source`. El decoder los ordena por
-`destination` y recorre el bloque de 0 a `origsize`:
+A match copies `length` bytes from `source` to `destination`.
 
-1. entre el final del match anterior y el `destination` del siguiente, copia
-   bytes del stream de literales, en orden;
-2. copia `length` bytes desde `source` a `destination`, con solapamiento
-   permitido (`distance < length` es válido);
-3. después del último match, copia los literales restantes hasta `origsize`.
+- `distance < length` is valid: the copy is byte by byte, in increasing
+  order, and repeats what it has just written.
+- The source and the destination must be inside the original data:
+  `source < original_size` and `destination + length <= original_size`.
+- A match may cross a block boundary, and its destination may be in a later
+  block. A decoder therefore keeps the matches that are still pending,
+  ordered by destination.
+- Each block's literals fill, in order, the bytes of
+  `[block_start, block_start + origsize)` that no match covers. They must be
+  consumed exactly.
+- For the whole archive, `sum(length) + sum(literal_bytes) = original_size`.
+  This does not hold for each block when matches cross blocks.
+- `sum(skip)` is not a count of literals.
 
-`source` puede apuntar a un bloque anterior ya reconstruido y `destination`
-puede caer en un bloque posterior: el decoder mantiene una cola global de
-matches por `destination` y los emite cuando llega al bloque que los contiene.
-Un match puede empezar justo en el borde de un bloque y seguir en el siguiente;
-por eso `sum(length) + literal_bytes = origsize` vale para el archivo completo,
-no para cada bloque (un `length` puede cruzar el borde). El stream de literales
-tiene `literal_bytes` bytes y se consume en orden de destino. `sum(skip)` **no**
-es la cuenta de literales y puede superar `literal_bytes`. `statsize` es el
-número de bytes de records; no hay centinela.
+`payload.md` has the decoding steps and a worked example.
 
-La lectura "Index-LZ" histórica (`lit_len` = literales antes del match, `dest`
-avanza desde el match anterior) **no** es la de v6; ver la nota de
-`payload.md` §3.
+### 2.8. Dup meta
 
-### 2.8. Meta `DUPR` de `-dup`
-
-Cuando `flags.bit0` está puesto, el meta está en `meta_offset`/`meta_size`
-(termina justo antes del footer) y tiene:
+With `flags` bit 0, the blocks hold a deduplicated **body**: the distinct
+chunks of the input, one after the other in order of first appearance. The
+meta tells how to rebuild the input from it. It starts at `meta_offset`, ends
+where the footer begins, and is:
 
 ```
-magic        u32   "DUPR"
-version      u32   1
-chunk_count  u64   chunks totales de la entrada
-unique_count u64   chunks únicos
+magic         u32   "DUPR" (bytes 44 55 50 52)
+version       u32   1
+chunk_count   u64   chunks of the input
+unique_count  u64   distinct chunks
+entries             chunk_count entries, payload.md §4
+meta_crc      u32   CRC-32C of the meta before this field
 ```
 
-Después, `chunk_count` registros en orden de entrada:
+Without the flag, `meta_offset` and `meta_size` are 0.
 
-- tag `0` (único): `u32` con el largo del chunk;
-- tag `1` (referencia): varint LEB128 con el índice al chunk único
-  (`< unique_count`).
+## 3. Rejection rules
 
-El cuerpo de los chunks únicos es el cuerpo ya decodificado del archivo
-(concatenación en orden de primera aparición). `meta_crc` cubre todo el meta
-menos sus últimos 4 bytes. El CRC del meta se valida en `--verify`; la tabla de
-chunks se usa para reconstruir la entrada original en `-d`.
+A reader rejects an archive when any of these holds:
 
-### 2.10. Obligaciones del encoder
+- it is too short for its header, seed and footer;
+- a magic, the version, or a flag bit other than bit 0 is not as above;
+- `header_crc`, a `block_crc`, `blocks_crc`, `footer_crc` or `meta_crc` does
+  not match;
+- `hash_id` and `hash_size` are not a pair of §2.6;
+- `block_count` differs between the header and the footer, or the blocks do
+  not fit in the archive;
+- a block's payload passes the end of the block area, or there are bytes
+  between the last block and the meta or the footer;
+- `original_size` or `stat_size` is not the sum of the blocks' values;
+- the dup flag and the footer's meta fields do not agree, or the meta does
+  not end at the footer;
+- `literal_bytes == origsize` in a block with `statsize != 0` (not enforced,
+  see §8);
+- a varint is longer than 64 bits or passes the end of the records, or a
+  record breaks a rule of §2.7;
+- literals are missing or left over in a block;
+- a digest does not match;
+- the dup meta breaks a rule of `payload.md` §4.
 
-El match finder es libre: el formato no exige un stream de matches concreto,
-solo que el archivo sea válido y decodifique a la entrada. Un encoder mínimo
-puede empezar con un solo método (`-m3`) y un hash chain simple.
+A varint that is not minimal (`80 00` for 0) is accepted.
 
-Para escribir un v6 válido:
+`--verify` checks the subset in §2.3.
 
-1. **Bloques.** Partir la entrada en bloques (`-b`, default 8 MiB). Para el
-   bloque `k`, `block_start` es la suma de los `origsize` anteriores y
-   `origsize` es su longitud.
-2. **Digest.** Calcular el digest del bloque según §2.6 sobre los `origsize`
-   bytes del bloque (VHASH-128 para `hash_id=4`; sin digest si
-   `hash_size=0`). El seed va en el header del archivo.
-3. **Matches.** Cada match tiene `source` absoluto, `destination = source +
-   distance` y `length`. `skip` es la diferencia entre el `source` del match y
-   el del anterior, con el anterior inicializado en `block_start` (el primer
-   `skip` es `source - block_start`). Los records se emiten **en orden de
-   source**, no de destination.
-   Un encoder simple puede restringir los matches al bloque actual
-   (`source >= block_start`, `destination + length <= block_start + origsize`);
-   el formato permite cruzar bloques, pero no es obligatorio.
-4. **Literales.** Los bytes del bloque que no cubre ningún match van al stream
-   de literales en el orden en que el decoder los consume: los huecos entre
-   destinations, en orden de destination, y la cola después del último match.
-   `literal_bytes` es su cuenta.
-5. **Cobertura.** El decoder reconstruye exactamente `origsize` bytes por
-   bloque. Un encoder que mantiene los matches dentro del bloque cumple
-   `sum(length) + literal_bytes = origsize` en cada bloque; si permite cruzar
-   bloques, la identidad vale para el archivo completo.
-6. **Header del bloque.** `literal_bytes`, `origsize`, `statsize` (bytes de
-   records) y `block_crc` sobre `digest || records || literales` tal como se
-   escriben.
-7. **Footer y header del archivo.** `block_count`, `stat_size`, tamaños,
-   `original_size`, `blocks_crc` y los CRC de header/footer.
-8. **`-dup`.** El cuerpo se comprime igual, con `flags.bit0`, la meta `DUPR`
-   de §2.8 entre el último bloque y el footer, y el digest sobre el cuerpo
-   deduplicado. La reconstrucción de la entrada original es el post-paso de
-   `-dup`.
-9. **Determinismo.** Mismo input, mismas opciones y mismo seed ⇒ mismo
-   archivo. El seed de `--seed=N` tiene que ser determinista; el match finder
-   también (sin orden dependiente de la dirección de memoria).
+**Limits against hostile archives.** The reader checks the declared sizes
+before it allocates by them: the `origsize` values must add up to
+`original_size`, and the literals plus the match lengths must be enough to
+cover it. The match lengths of the whole archive may add up to at most 4 times
+`original_size`. In a well-formed archive they add up to at most once (§2.7);
+the margin is there because readers have always accepted overlapping
+destinations. Without a limit, a record of a few bytes can cost the work of a
+whole block. `tests/hostile.sh` and `tests/fuzz_v6.sh` test these rules.
 
-No hay obligación de reproducir los bytes de SREP ni los de Omega SREP 3.0.0.
-Lo único que se conserva es el formato v6.
+Magic `OSR8` or `OSR9` means a newer OSREP wrote the archive, not that it is
+damaged.
 
-### 2.9. Lo que no cambia
+## 4. What an encoder must do
 
+The match finder is free: the format does not ask for any particular set of
+matches, only for a valid archive that decodes to the input.
 
-- El stream de matches: triples varint `skip | length | distance` en la
-  semántica Future-LZ de §2.7, sin `BASE_LEN`, sin `ROUND_MATCHES`, sin
-  multiplicar por `L`.
-- El meta `DUPR` de `-dup`, con su CRC.
-- El CRC-32C con los parámetros de §2.5.
-- El header de 28 bytes y el footer de 36 bytes: v6 agrega campos, no reordena.
+1. **Blocks.** Split the input (or the dup body) into blocks. `origsize` is a
+   `u32`.
+2. **Digest.** Compute it over the block's original bytes, with the seed of
+   the header.
+3. **Records.** Write them in source order. The first `skip` of a block is
+   `source - block_start`; the next ones are the difference with the previous
+   source. Destinations must not overlap.
+4. **Literals.** The bytes that no match covers, in output order.
+5. **CRCs, sizes and counts** as in §2.
+6. **Determinism.** The same input, options and seed give the same bytes. No
+   system randomness.
 
-## 3. Reglas de rechazo
+There is no obligation to reproduce the bytes of any other program.
 
-Las de v5, más:
+## 5. What OSREP's encoder does (not part of the format)
 
-- `block_crc` que no coincide → archivo corrupto, con el número de bloque.
-- `flags` con bits distintos de bit0 → corrupto.
-- Un bloque que dice `literal_bytes == origsize` y `statsize != 0` → corrupto
-  (no se adivina si es guardado o comprimido).
-- `block_crc` cubre el payload completo: un `statsize` o un `literal_bytes`
-  manipulados también se detectan.
-- Los tamaños se comprueban antes de reservar memoria: los `origsize` suman
-  `original_size`, y los literales más los `length` alcanzan a cubrirlo.
-- Los `length` de todos los records no suman más de 4 veces
-  `original_size`. En un archivo bien formado suman a lo sumo una vez (§2.7);
-  el margen es para no rechazar matches pisados en destino, que los lectores
-  siempre aceptaron. Sin tope, cada record de pocos bytes puede costar un
-  bloque entero de trabajo.
-- Digest que el lector no implementa (OSREP solo VHASH-128) → "digest type
-  not supported", también en `--verify`.
-- Magic `OSR8` u `OSR9` → escrito por un OSREP más nuevo, no un archivo
-  dañado.
+- The default block is 8 MiB; at most 2 GiB - 1. All blocks but the last
+  have the same size.
+- Matches stay inside their block (source and destination).
+- `-m0`, `-m1` and `-m2` write no records: every block is stored
+  (`literal_bytes == origsize`, `statsize == 0`).
+- The seed is 32 bytes derived from `--seed=N` (default 0) with SplitMix64;
+  it is the same on every run.
 
-`tests/hostile.sh` y `tests/fuzz_v6.sh` prueban estas reglas.
+## 6. How the decoder works (not part of the format)
 
-## 4. CLI: lo que la 3.0.0 puede limpiar
+- When every match stays inside its block, blocks are decoded one by one.
+- Otherwise the output is produced in order through a window that keeps only
+  the bytes that pending matches still read. Its size depends on the
+  distances in the archive.
+- With `-dup`, the command line writes a body over 32 MiB to a temporary
+  file and rebuilds the input from there; a smaller one stays in memory.
+  The file is private to the run and goes to `--temp`.
+  The library's in-memory calls keep the body in memory.
 
-Al congelar el formato, el objetivo deja de ser "byte-idéntico al C++" fuera
-del archivo. Queda así:
+## 7. Tests that pin the format
 
-- Números: `-a`/`--seed=` dejan de leer octal y aceptan decimal/hex de forma
-  consistente; se actualiza el texto de error de `--seed=`.
-- `-a9`, `-a10`, `-a12`: hoy el C++ se cae y el port redondea. En v6 se define
-  (redondear a potencia de dos, documentado) o se rechaza con error claro.
-- `-m4`/`-m5` con `-l < -c`: se define "sin filtro" (lo que hacen hoy los
-  ports) y se documenta; deja de ser una desviación.
-- `-t`, `-mmap`, `-slp` y demás opciones aceptadas e ignoradas: rechazarlas con
-  un mensaje, o documentarlas explícitamente como no-ops.
-- `NUL NUL` en Windows y los textos de error: unificar con Linux.
-- Los sufijos `o`/`f`: solo lectura; se documenta que no se escriben más.
+- `tests/v6_read.sh`: the ten fixtures of `tests/fixtures/v6/` (written by
+  Omega SREP 3.0.0), and damaged ones.
+- `tests/v6_encode.sh`: round trips, and the four archives of
+  `tests/fixtures/v6-new/` (written by OSREP).
+- `tests/decode_blockwise.sh`: both decoding paths.
 
-## 5. Compatibilidad y migración
+## 8. Open points
 
-- **3.0.0 lee** v1, v2, v3, v4, v5 y v6. Lo viejo se queda como está: los
-  decoders ya están portados y verificados.
-- **3.0.0 escribe** v6 por defecto y v4 con `--format=v4`. No escribe v1–v3 ni
-  v5.
-- **Ninguna 2.x lee v6** (el magic es distinto), y eso es el bump de major.
-  No hay migración automática: se re-comprime con 3.0.0 si se quiere el
-  checksum.
-- `--format=v5` en 3.0.0: **rechazado** con un mensaje que dice que v5 solo se
-  lee (decisión del 2026-11-10). Se escribe v6 por defecto y v4 con
-  `--format=v4`.
+Places where this text and the program do not agree, or where the text does
+not decide. They need a decision before v6 is declared frozen.
 
-## 6. Verificación antes de congelar
-
-1. **Oráculos**: v6 no tiene oráculo (ni el C++ ni el Rust lo escriben). El
-   stream de matches se valida con los oráculos en v4/v5 **antes** de cambiar
-   el contenedor; el contenedor v6 se valida con el decoder y con
-   `tests/golden/`.
-2. **Golden**: ampliar el manifiesto hasta cubrir cada campo de v6 (CRC malo,
-   digest ausente, bloque guardado, meta, block_count, flags).
-3. **Fuzz del decoder**: entradas mutadas sobre v6 (y v1–v5), con valgrind, que
-   es lo que hoy no tenemos (el fuzz actual es del C++).
-4. **Matriz de plataformas**: los cinco targets de §1, con los bytes
-   comparados entre sí y el round-trip en cada uno.
-5. **Win7 real**: la misma matriz de 72 casos por `.exe` que se usó en 2.4.0,
-   más v6.
-
-## 7. Congelamiento
-
-Cuando la 3.0.0 salga:
-
-- `docs/format-spec-v6.md` pasa a **normativa** (sin "borrador").
-- `tests/golden/` y la spec son la definición; los oráculos se archivan en
-  `oracle-cxx-1.0.7` y `oracle-rust-2.1.2` y salen de `main`.
-- El layout no cambia más: cualquier cambio de bytes va a un v7 con su propio
-  major.
+1. **Digests 0, 2, 3 and 5** are in the table but not implemented.
+2. **`literal_bytes == origsize` with `statsize != 0`** is corrupt by §3, but
+   the reader accepts it. With Future-LZ such a block can make sense: all of
+   it is literal, and its records feed later blocks.
+3. **Overlapping destinations** break the sum in §2.7, but the reader accepts
+   them up to the limit in §3; the match with the higher destination wins.
+4. **Block size.** `origsize` allows up to 4 GiB - 1, and the reader takes it
+   (since 0.1.2). The format sets no lower limit for a reader.

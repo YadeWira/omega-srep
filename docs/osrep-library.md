@@ -1,13 +1,19 @@
 # OSREP como librería para proyectos externos
 
-**Estado: L0 implementado, 2026-11-10.** La dirección es **library-first**:
-el núcleo es `libosrep` con ABI C, y el CLI es un cliente del mismo núcleo.
-L0 está en el árbol: `include/osrep.h`, `src/lib/osrep_lib.pas`,
-`src/lib/osrep7z.c` (el plugin de 7-Zip), `src/lib/build.sh`,
-`src/lib/test_lib.c`, `tests/lib.sh` y `tests/lib_7z.sh`. Este documento
-fija la API, el empaquetado y el orden de integración, usando **PJA, PMPA,
-PRA, PPA y PAIA** como primeros consumidores. PJA (`libpja`) es el modelo,
-por veterano y por compartir FPC + C (asm previsto) y licencia MIT. Los proyectos
+**Estado: OSREP 0.1.2, revisado el 2026-12-24.** Las secciones 2, 2.1, 3 y
+4.0 describen lo que hay; lo marcado como plan es del 2026-11-10 y no está
+hecho. La ABI **no está declarada estable**: es una decisión pendiente para
+la 1.0.0.
+
+La librería y el CLI comparten el encoder y el decoder. El CLI entero está
+también dentro de la librería, como `osrep_run`. Los archivos son
+`include/osrep.h`, `src/lib/osrep_lib.pas`, `src/lib/osrep7z.c` (el plugin de
+7-Zip), `src/lib/build.sh`, `src/lib/test_lib.c`, `tests/lib.sh`,
+`tests/lib_run.sh` y `tests/lib_7z.sh`.
+
+El plan de integración toma a **PJA, PMPA, PRA, PPA y PAIA** como primeros
+consumidores. PJA (`libpja`) es el modelo, por veterano y por compartir
+FPC + C y licencia MIT. Los proyectos
 `pack*` **no son la familia**: son sus predecesores ("Successor of" en las
 tablas de la familia) y solo aparecen aquí como historia de la API.
 
@@ -43,7 +49,7 @@ plugin. PPA confirma que el patrón se repite (`libppa`, `ppa.h`). PMPA, PRA y
 PAIA son consumidores naturales, aunque sus librerías aún no existan. Los
 `pack*` no se integran: son los predecesores que la familia reemplaza.
 
-## 1. Principios
+## 1. Principios (2026-11-10)
 
 1. **El núcleo no depende del CLI.** El parser de opciones, los textos y el
    progreso quedan en el cliente; la librería recibe opciones tipadas.
@@ -52,11 +58,11 @@ PAIA son consumidores naturales, aunque sus librerías aún no existan. Los
 3. **Sin estado global.** Cada llamada recibe su contexto/opciones; el error
    es thread-local. Se puede llamar desde varios hilos a la vez.
 4. **Memoria del llamador o de la librería, explícita.** Las funciones que
-   devuelven buffers usan `osrep_free`; L1 agrega
-   `osrep_compress_bound`/`osrep_compress_into` para el buffer del llamador.
+   devuelven buffers usan `osrep_free`. (Plan, sin hacer:
+   `osrep_compress_bound`/`osrep_compress_into` para el buffer del llamador.)
 5. **Ninguna excepción escapa.** Cada export atrapa y devuelve un código de
    error; el detalle queda en `osrep_last_error()` (thread-local).
-6. **El formato no cambia.** La librería escribe/lee el v6 de la spec; no
+6. **El formato no cambia.** La librería usa los formatos de `spec/`; no
    introduce un contenedor nuevo.
 7. **MIT.** La librería es MIT, igual que PJA, PMPA, PRA, PPA, PAIA y
    zpaq-std, así que con la familia no hay fricción de licencia. Los
@@ -66,40 +72,46 @@ PAIA son consumidores naturales, aunque sus librerías aún no existan. Los
 ## 2. API de L0 (`osrep.h`)
 
 El header normativo es `include/osrep.h`; esto es lo que exporta la librería
-hoy. Modelo `libpja`: versión, memoria, opciones y `osrep_free`.
+en 0.1.2, además de `osrep_run` (§2.1) y las seis funciones de 7-Zip.
+
+**Formatos:** `osrep_compress*` escribe v6 (métodos 1 a 5) y no puede usar
+`-m6`. `osrep_decompress*` lee v6 y v7. Para escribir v7 desde C se usa
+`osrep_run`.
 
 ```c
-#define OSREP_API_VERSION 1
+#define OSREP_API_VERSION 2   /* 2: osrep_run() */
 
 enum {
     OSREP_OK = 0,
-    OSREP_E_DATA = 1,        /* dañado, truncado o no es OSR6 */
+    OSREP_E_DATA = 1,        /* dañado, truncado o no es OSR6 ni OSR7 */
     OSREP_E_MEMORY = 2,      /* sin memoria, o sobre max_output */
     OSREP_E_IO = 3,          /* falló una lectura/escritura */
     OSREP_E_ARG = 4,         /* puntero nulo u opción inválida */
-    OSREP_E_VERSION = 5,     /* escrito por una versión más nueva */
+    OSREP_E_VERSION = 5,     /* magic OSR6 con versión mayor que 6 */
     OSREP_E_NOT_TAKEN = 6,   /* reservado: OSREP toma cualquier byte */
     OSREP_E_UNSUPPORTED = 7  /* opción o método no implementado */
 };
 
 typedef struct osrep_options {
     uint32_t struct_size;   /* sizeof(osrep_options), o 0 */
-    int32_t  method;        /* 0 = default, 1..5 = -m1..-m5 */
+    int32_t  method;        /* 0 = default (-m3), 1..5 = -m1..-m5 */
     int32_t  format;        /* 0 = default, 6 = v6 */
     int32_t  dedup;         /* 0 = off, 1 = -dup */
-    int32_t  threads;       /* aceptado; el encoder MVP es de un hilo */
+    int32_t  threads;       /* hilos del encoder: 0 = uno por CPU, hasta 8;
+                               osrep_options_default pone 1 */
     uint64_t seed;          /* 0 = default determinista; si no, esa semilla */
     uint64_t block_size;    /* 0 = 8 MiB */
     uint64_t max_output;    /* descompresión: 0 = sin tope extra */
     int32_t  min_match;     /* 0 = 4 */
     int32_t  chain_depth;   /* 0 = 16 */
     int32_t  stride;        /* 0 = 1 */
-    int32_t  digest;        /* -1 = default, 0 = ninguno (-hash-) */
+    int32_t  digest;        /* -1 = default, 0 = ninguno (-hash-),
+                               1 = VHASH-128 */
     uint32_t reserved[8];   /* debe ir en cero */
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
-const char *OSREP_CALL osrep_version(void);       /* "OSREP 0.0.14" */
+const char *OSREP_CALL osrep_version(void);       /* "OSREP 0.1.2" */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
 int OSREP_CALL osrep_compress(const void *in, size_t in_size,
@@ -116,9 +128,10 @@ int OSREP_CALL osrep_decompress_file(const char *in_path, const char *out_path,
 void OSREP_CALL osrep_free(void *p);
 ```
 
-`osrep_options_default()` llena los mismos valores que `osrep -m3`: bloques
-de 8 MiB, mínimo 4, cadena 16, stride 1, digest VHASH-128 y la semilla
-determinista 0. **No** hay semilla aleatoria: `seed=0` es el default
+`osrep_options_default()` llena los valores de `osrep -m3`: bloques de
+8 MiB, mínimo 4, cadena 16, stride 1, digest VHASH-128 y la semilla
+determinista 0. La diferencia son los hilos: 1 aquí (también con `o` = NULL)
+y automático en el CLI. El archivo es el mismo con cualquier número. **No** hay semilla aleatoria: `seed=0` es el default
 determinista, y cualquier otro valor se expande con `SeedFromNumber`, igual
 que `--seed=N` en el CLI. `max_output` se comprueba contra el `origsize` del
 header antes de reservar la salida y, en un archivo `-dup`, también contra el
@@ -127,14 +140,33 @@ deduplicado, no la entrada restaurada). `struct_size` puede ser 0 o el tamaño
 actual; un tamaño distinto devuelve `OSREP_E_ARG`.
 
 `osrep_compress_file`/`osrep_decompress_file` usan el mismo núcleo que las
-funciones de memoria. L1 agrega `osrep_compress_bound`,
+funciones de memoria. Sin hacer (plan de L1): `osrep_compress_bound`,
 `osrep_compress_into` y los filtros por callbacks
-(`osrep_filter_encode`/`decode`). El ABI no cambia: solo se suman símbolos.
+(`osrep_filter_encode`/`decode`).
 
-### 2.1 Modo fragmentador/dedup (zpaq-std y hosts que lo quieran)
+**Límites:**
 
-Además del archivo v6, la librería puede exponer la etapa que zpaq-std
-necesita (ver `docs/zpaq-dedup-study.md`):
+- Hasta 0.1.1, `osrep_compress` con 2 GiB o más, y `osrep_compress_file` con
+  dedup o los métodos 1 y 2 desde ese tamaño, daban un archivo malo con
+  `OSREP_OK`. Desde 0.1.2 funcionan.
+- La misma ruta de entrada y de salida da `OSREP_E_IO` (desde 0.1.2).
+- Si `osrep_compress_file` u `osrep_decompress_file` fallan, puede quedar una
+  salida a medias. (`osrep_run` sí la borra.)
+- Los tamaños del archivo se comprueban antes de reservar memoria, pero un
+  archivo válido y muy chico puede expandirse a varios GB: con datos que no son
+  de confianza conviene poner `max_output`. No hay un límite de memoria como
+  `-M`.
+- Un formato futuro (`OSR8`) da `OSREP_E_VERSION`; un digest no implementado,
+  `OSREP_E_UNSUPPORTED`.
+- La versión de la API solo se conoce al compilar (`OSREP_API_VERSION`); no
+  hay función que la dé.
+
+### 2.0 Modo fragmentador/dedup (plan, no está en la librería)
+
+La idea era exponer la etapa que zpaq-std necesita (ver
+`docs/zpaq-dedup-study.md`). Al final se hizo aparte: `src/c/osrep_fragment.c`,
+con su API en `docs/zpaq-fragment-api.md`, se integra por parche. El boceto
+original:
 
 ```c
 typedef struct osrep_frag {
@@ -157,11 +189,10 @@ int OSREP_CALL osrep_fragment_buffer(const void *buf, size_t len,
 void OSREP_CALL osrep_sha1(const void *buf, size_t len, uint8_t out[20]);
 ```
 
-Esto es lo que se enchufa en zpaq-std (`fragment_buffer`/`add2` y el lazo de
-`add()`) y lo que puede usar cualquier host que quiera dedup por fragmentos
-sin adoptar el contenedor `.osr`.
+Serviría a cualquier host que quiera dedup por fragmentos sin adoptar el
+contenedor `.osr`.
 
-### 2.2 Compatibilidad con los predecesores pack (opcional)
+### 2.2 Compatibilidad con los predecesores pack (idea, sin hacer)
 
 Los `pack*` no son la familia ni el objetivo de la integración. Si alguna vez
 se usan como host (o se quiere comparar con su API), se puede ofrecer un
@@ -177,11 +208,11 @@ const char *osrep_version_info(void);
 const char *osrep_short_name(void);
 ```
 
-Es una capa fina sobre la API de contexto; existe solo para esos hosts
+Sería una capa fina sobre la API de contexto; existe solo para esos hosts
 históricos. La API recomendada sigue siendo la de §2, y la familia
 (PJA/PMPA/PRA/PPA/PAIA) no la necesita.
 
-## 2.1 La línea de comandos como función: `osrep_run` (0.0.19)
+### 2.1 La línea de comandos como función: `osrep_run` (0.0.19)
 
 Para programas que ya llaman a SREP como librería (ytool con libsrep), la
 misma forma que `srep_run`:
@@ -233,13 +264,14 @@ Modelo `libpja` (`pas/lib/build.sh`, `pjalib.pas`, `pja.h`, `test_lib.c`).
 - `src/lib/osrep_lib.pas` es un `library` de FPC con `exports`,
   `IsMultiThread := True` y `threadvar` para `osrep_last_error`; cada export
   atrapa excepciones. `src/pascal/osrep_codec.pas` es la API Pascal limpia
-  que usan la librería y, más adelante, el CLI.
+  que usa la librería.
 - Artefactos: `libosrep.so` (Linux); `include/osrep.h`; `src/lib/test_lib.c`;
-  `tests/lib.sh`. `src/lib/osrep7z.c` compila dentro del mismo `.so` y
+  `tests/lib.sh`; `osrep.dll` (Windows x64 y x86, desde 0.0.19).
+  `src/lib/osrep7z.c` compila dentro de la misma librería y
   exporta las seis funciones de 7-Zip; `tests/lib_7z.sh` arma una copia
-  privada de 7-Zip con el plugin en `Codecs/`. `src/lib/build.sh` detecta
-  Windows/macOS igual que el de PJA, aunque L0 solo se probó en Linux
-  x86_64.
+  privada de 7-Zip con el plugin en `Codecs/`. Se publica para Linux x86_64
+  y x86 y para Windows x64 y x86. `src/lib/build.sh` también tiene el caso de
+  macOS, sin probar (soporte teórico).
 - Build y prueba:
 
   ```sh
@@ -259,19 +291,18 @@ Modelo `libpja` (`pas/lib/build.sh`, `pjalib.pas`, `pja.h`, `test_lib.c`).
 - `libosrep.a` estática; `include/osrep_compat.h` (solo para los
   predecesores `pack*`, si alguna vez se usan como host).
 - `osrep.pc` (pkg-config) y `osrep-config.cmake`.
-- Targets Linux x86_64/i386/ARM64, Windows x86/x64, macOS ARM64 (los mismos
-  del CLI). macOS en CI; Windows con el cruce FPC + mingw.
+- Linux ARM64, que hoy tiene CLI pero no librería publicada. macOS ARM64 es
+  soporte teórico, sin probar.
 - Windows x86: `OSREP_CALL` = `__cdecl`, como PJA; el `.dll` no debe depender
   de un runtime C++ (PJA ya lo hace).
 - ABI: `OSREP_API_VERSION`, versión semver; los símbolos nuevos se agregan,
   los existentes no cambian de firma. `osrep_options.struct_size` y
   `reserved` para crecer sin romper.
-- `osrep_compress_into` para el buffer del llamador; hilos reales en el
-  encoder.
+- `osrep_compress_into` para el buffer del llamador.
 
 ## 4. Integración con los proyectos
 
-### 4.0 7-Zip / 7-Zip-zstd (prueba de la librería)
+### 4.0 7-Zip / 7-Zip-zstd (hecho)
 
 `libosrep.so` es también un codec de 7-Zip, como `pja.so`: el método
 `OSREP`, ID experimental `03 7F 03`. No es un compresor final; en el archivo
@@ -285,12 +316,12 @@ va delante del coder real:
 
 El plugin toma el bloque sólido, llama a `osrep_compress` y entrega el
 `.osr` al siguiente coder; al extraer, `osrep_decompress` hace el camino
-inverso. L0 lee el bloque entero en memoria (el reader v6 necesita el
-footer); L1 lo hará por streaming, sin cambiar el método ni el formato. `GetMethodProperty` publica `OSREP` y `CreateEncoder`/
+inverso. Lee el bloque entero en memoria (el reader necesita el footer) y
+escribe v6 con `-m3`. `GetMethodProperty` publica `OSREP` y `CreateEncoder`/
 `CreateDecoder` son el coder de un solo stream (`ICompressCoder`); acepta
-`-mmt` con `ICompressSetCoderMt` aunque el encoder MVP siga siendo de un
+`-mmt` con `ICompressSetCoderMt`, pero en 0.1.2 no lo usa: comprime con un
 hilo. Los errores se mapean a 7-Zip: datos dañados `S_FALSE` ("Data Error"),
-versión nueva `E_NOTIMPL` ("Unsupported Method"), memoria `E_OUTOFMEMORY`.
+versión nueva (`OSREP_E_VERSION`) `E_NOTIMPL` ("Unsupported Method"), memoria `E_OUTOFMEMORY`.
 
 `tests/lib_7z.sh` compila la librería, copia `7z`/`7z.so` a un directorio
 privado, pone `libosrep.so` en `Codecs/` y comprueba, en **7-Zip 25.01** y
@@ -300,13 +331,17 @@ en **7-Zip-zstd 26.02** (este último con `SEVEN_ZSTD=<dir>` y también con
 con bloques sólidos de 1 MiB (`-ms=1m`) para probar varias llamadas al
 plugin; todos los archivos vuelven byte a byte; un archivo dañado falla con
 "Data Error". También mide el tamaño contra LZMA2 solo: en el corpus de
-prueba, OSREP+LZMA2 quedó 830 bytes más chico, y OSREP+zstd fue más grande
+prueba (2026-11-10), OSREP+LZMA2 quedó 830 bytes más chico, y OSREP+zstd fue más grande
 que zstd solo (depende del corpus y del nivel; no es una promesa general).
 Con bloques de 1 MiB el archivo crece (cada bloque lleva su header/footer y
 su LZMA2), lo que confirma que el filtro se aplica por bloque. Es la primera
 prueba de la librería en un archivador real. zpaq-std queda para después,
 coordinado con su agente, porque ahí OSREP entra como fragmentador/dedup y
 no como filtro de bloque.
+
+Lo que sigue (4.1 a 4.6) es el **plan de integración del 2026-11-10**, sin
+hacer. Lo que se añadió después para programas concretos fue otra cosa:
+`osrep_m6.pas` para PArc y `osrep_run` para ytool.
 
 ### 4.1 PJA (primero)
 
@@ -350,9 +385,10 @@ CLI o por enlace Pascal interno, no por ABI C.
 
 ### 4.5 zpaq-std (MIT)
 
-No usa el contenedor `.osr`: usa el modo fragmentador/dedup de §2.1. El
+No usa el contenedor `.osr`: usa el fragmentador de §2.0. El
 estudio `docs/zpaq-dedup-study.md` fija el plan: primero el fragmentador
 exacto de zpaq (mismos fragmentos/SHA-1), después el CDC de OSREP como modo.
+Los dos están hechos como parche experimental (`docs/zpaq-osrep-mode.md`).
 
 ### 4.6 Los predecesores pack (no son la familia)
 
@@ -363,15 +399,18 @@ API (la forma de 6 símbolos de §2.2) y como historia. `packPNG` es MIT, los
 demás LGPL-3.0; nada de esto afecta a `libosrep`, que es MIT y se linkea con
 miembros MIT de la familia.
 
-## 5. Plan por fases
+## 5. Plan por fases (2026-11-10)
+
+Hecho: L0, y de L1 los archivos, los hilos del encoder y Windows. El resto no
+tiene fecha; ver `docs/ROADMAP.md`.
 
 ### L0 — Librería mínima (hecho, 2026-11-10)
 
 - Núcleo accesible por una API Pascal limpia: `src/pascal/osrep_codec.pas`.
 - `include/osrep.h`; `osrep_version`, `osrep_compress`, `osrep_decompress`,
   `osrep_free`, `osrep_last_error`, `osrep_options_default`.
-- `src/lib/osrep_lib.pas` (`library`), `src/lib/build.sh` (Linux `.so`;
-  Windows/macOS por las mismas variables que PJA), `src/lib/test_lib.c`.
+- `src/lib/osrep_lib.pas` (`library`), `src/lib/build.sh`,
+  `src/lib/test_lib.c`.
 - El reader acepta un `TStream`, no solo un archivo: `DecodeToBytes` y
   `CreateFromStream`; `TArchiveReader` ya no usa estado global, así que dos
   hilos pueden descomprimir a la vez.
@@ -391,20 +430,18 @@ cc -O2 -Iinclude src/lib/test_lib.c -Lbuild/lib -losrep -o test_lib
 ./tests/lib_7z.sh
 ```
 
-### L1 — API completa (en curso)
+### L1 — API completa (en parte)
 
 - Hecho: `compress_file`/`decompress_file` sobre el mismo núcleo,
-  `max_output` también para `-dup`, validación de `reserved` y errores de
-  E/S.
+  `max_output` también para `-dup`, validación de `reserved`, errores de
+  E/S, `threads` en el encoder, `osrep_run` (0.0.19) y Windows x86/x64.
 - Falta: `filter_encode`/`filter_decode`, `compress_into`/`compress_bound`,
-  hilos reales en el encoder y la matriz de plataformas.
-- Estática y compartida; Windows x86/x64 y macOS ARM64; pkg-config/CMake.
+  `-m6` en `osrep_compress`, Linux ARM64, la estática y pkg-config/CMake.
 - ABI: `nm` de símbolos, versión, `struct_size`, test de compatibilidad.
 - Hilos: dos llamadas concurrentes; `last_error` por hilo.
 
-**Aceptación:** la misma matriz de plataformas del CLI (Linux x86/x64/ARM64,
-Windows x86/x64, macOS ARM64) compila y pasa `test_lib.c`; el CLI usa la
-misma API (no hay dos caminos).
+**Aceptación:** la matriz de plataformas del CLI (Linux x86/x64/ARM64,
+Windows x86/x64) compila y pasa `test_lib.c`.
 
 ### L2 — Dedup/fragmentos (2–3 semanas)
 
@@ -433,7 +470,8 @@ misma API (no hay dos caminos).
   corpus y en los fixtures.
 - ABI: `nm -D`/`dumpbin` de los símbolos; cargar con `dlopen`; versión.
 - Fuzz del decoder a través de la API; entradas dañadas; `max_output`.
-- Matriz de plataformas y CI (Linux, Windows/wine, macOS Actions).
+- Matriz de plataformas y CI (Linux, Windows/wine). Hoy ningún CI corre las
+  pruebas de la librería: se corren a mano.
 - Familia: demo de round-trip y medición, sin cambiar los formatos.
 
 ## 7. Riesgos
@@ -443,22 +481,15 @@ misma API (no hay dos caminos).
 | ABI/RTL de FPC en una librería | copiar el patrón de `libpja`; `IsMultiThread`; exports; test_lib.c |
 | Excepciones que cruzan la frontera | cada export atrapa y devuelve código; `last_error` |
 | Hilos | estado por llamada; thread-local; probar concurrencia |
-| Windows x86 / macOS | mismo build cruzado que PJA; CI macOS |
+| Windows x86 | mismo build cruzado que PJA |
+| macOS | soporte teórico, sin probar |
 | Formatos de la familia congelados (PJA desde 0.9.0; PPA/PAIA antes de 1.0) | no cambiarlos; segunda etapa opcional o versión nueva de stream |
 | Licencias | toda la familia y zpaq-std son MIT; los `pack*` predecesores son LGPL y no se integran |
 | ABI inestable | `struct_size`, `reserved`, semver, ABI 1.0 al final |
 | Rendimiento | la librería no agrega copias; `compress_into`; medir |
 
-## 8. Recomendación
+## 8. Siguiente paso
 
-**L0 ya está hecho.** El siguiente paso es L1 (archivo, callbacks, ABI
-completa y las otras plataformas), y después usarlo desde PJA. El CLI pasa a
-ser un cliente de la librería. Empezar por L0 (memoria + v6 + `test_lib.c`) y
-usar **PJA** como primer consumidor, porque comparte lenguaje, licencia y
-patrón de build. Después **PPA**, que ya tiene `libppa`; luego **PAIA** y, en
-cuanto tengan librería, **PMPA** y **PRA**. zpaq-std entra por el modo
-fragmentador. Los `pack*` quedan fuera: son los predecesores, no la familia.
-
-La API de PJA (`pja.h`) es la plantilla y la de PPA (`ppa.h`) confirma el
-patrón. No se toca ningún formato de la familia en esta etapa: primero se
-mide y se prueba el valor de OSREP como segunda etapa.
+La recomendación original (seguir con L1 y usar PJA como primer consumidor)
+quedó en pausa por la decisión del 2026-11-10 que resume `docs/ROADMAP.md`.
+Antes de declarar estable la ABI hay que resolver los límites de §2.

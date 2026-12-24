@@ -2,8 +2,9 @@
 
    OSREP is an LZ77 preprocessor: the .osr stream holds matches and
    literals, not entropy-coded data, and a backend (zpaq-std, an archiver)
-   does the final compression. The library writes and reads the v6 format
-   (spec/format-v6.md) and does not add a container of its own.
+   does the final compression. osrep_compress*() write the v6 format
+   (spec/format-v6.md); osrep_decompress*() read v6 and v7 (spec/format-v7.md,
+   what `osrep -m6` writes). The library does not add a container of its own.
 
    Two functions are enough for the common case:
 
@@ -40,12 +41,12 @@ extern "C" {
 
 enum {
   OSREP_OK = 0,
-  OSREP_E_DATA = 1,        /* damaged, truncated or not an OSR6 stream */
+  OSREP_E_DATA = 1,        /* damaged, truncated or not an .osr stream */
   OSREP_E_MEMORY = 2,      /* out of memory, or over max_output */
   OSREP_E_IO = 3,          /* a read or write failed */
   OSREP_E_ARG = 4,         /* a null pointer or a bad option */
-  OSREP_E_VERSION = 5,     /* written by a newer OSREP (v6 is the only one
-                              this release writes and reads) */
+  OSREP_E_VERSION = 5,     /* written by a newer OSREP (this library reads
+                              v6 and v7) */
   OSREP_E_NOT_TAKEN = 6,   /* reserved: OSREP takes any bytes, so it is not
                               returned by this release */
   OSREP_E_UNSUPPORTED = 7  /* an option, a method or an archive's digest type
@@ -61,9 +62,8 @@ typedef struct osrep_options {
   int32_t  format;        /* 0 = default, 6 = v6 */
   int32_t  dedup;         /* 0 = off, 1 = -dup (CDC + DUPR meta); ignored
                              when decoding (the flag in the archive decides) */
-  int32_t  threads;       /* 0 = auto, 1 = one; the MVP encoder is
-                             single-threaded, the value is accepted so the
-                             ABI does not change when it uses it */
+  int32_t  threads;       /* 0 = auto, 1 = one; the stream is the same
+                             with any number */
   uint64_t seed;          /* 0 = the CLI's deterministic default;
                              otherwise SeedFromNumber(seed) */
   uint64_t block_size;    /* 0 = 8 MiB */

@@ -1,7 +1,13 @@
 # Benchmarks — línea base vs SREP y Omega SREP
 
-**Fecha: 2026-11-10.** Primera línea base del proyecto, antes de optimizar.
-Nada de esto es una promesa: son los números de hoy y el punto de partida.
+> **Mediciones históricas: 2026-11-10/11, OSREP 0.0.2 a 0.0.14, antes de
+> `-m6`.** No describen el default actual: desde 0.0.15 es `-m6` (formato
+> v7). Aquí "default" es el de entonces, `-m3`. Nada se volvió a medir con
+> 0.1.1. Los números de `-m6`, con su fecha, están en `docs/scoreboard.md`,
+> `docs/release-0.0.18.md` y `docs/release-0.1.1.md`.
+
+**Fecha: 2026-11-10.** Primera línea base del proyecto. Nada de esto es una
+promesa: son los números de ese día y el punto de partida.
 
 ## Máquina y binarios
 
@@ -65,17 +71,22 @@ entre Omega `-m3` y `-m4`, y muy por detrás en tiempo.
 
 ```sh
 # OSREP
-fpc -Mobjfpc -O2 -Sh -Fu./src/pascal -FU/tmp/u -FE/tmp/bin src/pascal/osrep.lpr
+# (hoy los objetos de src/c van antes, y -Fo dice dónde están)
+mkdir -p build/o build/u
+for c in cdc match lr vhash_nh crc_native; do
+  cc -O3 -fno-builtin -fno-stack-protector -c src/c/osrep_$c.c -o build/o/osrep_$c.o
+done
+fpc -Mobjfpc -O2 -Sh -Fu./src/pascal -Fo./build/o -FU./build/u -FE./build src/pascal/osrep.lpr
 
 # con los binarios de referencia
 python3 scripts/bench_vs_srep.py \
-  --osrep /tmp/bin/osrep \
+  --osrep build/osrep \
   --srep /ruta/a/srep64 \
   --omega /ruta/a/osrep-linux-x86_64 \
   --input /ruta/a/real64.bin
 ```
 
-## Próximos pasos (en orden)
+## Próximos pasos (lista del 2026-11-10; lo vigente está en `ROADMAP.md`)
 
 1. **Match finder más rápido**: llevar el lazo a C/asm o rediseñarlo para
    no recorrer cada byte cuando `-c > 1`; medir cada cambio. La
@@ -254,7 +265,7 @@ los candidatos fallan en los primeros 8 bytes, así que el costo de la ruta
 AVX2 no se compensa. Se revirtió; queda la comparación de 8 bytes.
 
 
-## Presupuesto de memoria (`-mem`)
+## Presupuesto de memoria (`-mem`, 0.0.12)
 
 `real64.bin`, `-m5`, Linux x86_64. `-mem` elige el bloque para 8 hilos, así
 que el archivo no depende de `-t`. RSS pico con `wait4`.
@@ -277,7 +288,8 @@ Lectura:
   muy chicas.
 - `-t1` con `-mem128` da el mismo archivo (1 MiB de bloque) y baja a 15 MB,
   a cambio de 4 s.
-- El decoder no cambia: sigue reconstruyendo toda la salida (210 MB).
+- El decoder no cambiaba en 0.0.12: reconstruía toda la salida (210 MB).
+  Desde 0.0.13 no (sección siguiente).
 
 
 ## Decode: memoria y tiempo
@@ -286,7 +298,7 @@ Lectura:
 RSS pico con `wait4`.
 
 | versión | flujo | salida | tiempo | RSS |
-|---|---|---|---:|---:|---:|
+|---|---|---:|---:|---:|
 | 0.0.12 | `-d` (global) | 67.108.864 | 1,45 s | 210 MB |
 | 0.0.13 | `-d` por bloques | 67.108.864 | 1,10 s | 42 MB |
 | **0.0.14** | `-d` por bloques | 67.108.864 | 1,10 s | **42 MB** |
@@ -305,3 +317,4 @@ RSS pico con `wait4`.
   la salida y la escribe en streaming; antes copiaba cada chunk y crecía el
   buffer de salida de a un chunk (O(n²)).
 - `--verify` no cambia: solo valida CRC y contenedor.
+- Es el decoder de v6. El de v7 (`-m6`) está en `spec/format-v7.md`.

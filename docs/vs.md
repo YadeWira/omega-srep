@@ -1,14 +1,22 @@
 # OSREP vs SREP, Omega SREP y zpaq-std
 
-**Fecha: 2026-11-10.** OSREP 0.0.11, SREP 3.92, Omega SREP 3.0.0 y
-zpaq-std 2.7.0. Los números son de esta máquina (Xeon E5-2697A, 64 hilos,
+> **Medición histórica: 2026-11-10/11, OSREP 0.0.11 a 0.0.14, antes de
+> `-m6`.** No describe el OSREP actual: desde 0.0.15 el default es `-m6`
+> (formato v7), que busca en toda la entrada. Nada de esto se volvió a medir
+> con 0.1.1. La comparación con `-m6` está en `docs/scoreboard.md`
+> (2026-11-15 y 2026-11-26). Solo la
+> [matriz de funciones](#matriz-de-funciones) está al día (0.1.1).
+
+**Fecha: 2026-11-10.** OSREP 0.0.11 (0.0.12 y 0.0.14 donde se indica), SREP
+3.92, Omega SREP 3.0.0 y zpaq-std 2.7.0. Los números son de esta máquina (Xeon E5-2697A, 64 hilos,
 62 GB) y sirven para decidir, no como promesa.
 
 ## Metodología
 
 - SREP/Omega/OSREP son **preprocesadores**: se compara el `.osr`/`.srep` que
   escriben, no un archivo comprimido final.
-- OSREP default es `-m3`; para el VS se usa también `-m5`, que es el método
+- El default de OSREP era entonces `-m3`, y "default" en las tablas significa
+  los ajustes por defecto de cada método de esa versión; para el VS se usa también `-m5`, que es el método
   de ratio.
 - SREP y Omega usan sus defaults (`-l512 -c512`) y, aparte, `-l64 -c64` para
   comparar con OSREP.
@@ -91,39 +99,42 @@ Mismo backend `zpaq-std -m1`:
 
 El `-m1` fijo es el que gana; `-m2` (CDC orden-1) empata con zpaq; `-dup
 -m5` antes de zpaq empeora. La integración a nivel fragmento (la tabla de
-zpaq) no está implementada: la coordinación es externa.
+zpaq) no existía entonces; hoy es un parche experimental
+(`docs/zpaq-osrep-mode.md`).
 
 ## Matriz de funciones
 
-| | SREP 3.92 | Omega 3.0.0 | OSREP 0.0.14 |
+La columna de OSREP es de 0.1.1 (2026-12-24); las otras dos son del
+2026-11-10.
+
+| | SREP 3.92 | Omega 3.0.0 | OSREP 0.1.1 |
 |---|---|---|---|
 | Rol | preprocesador LZ77 | preprocesador + v6 | preprocesador + dedup |
-| Formatos | v4/v5 propios | v4/v5/v6, lee v1–v6 | **solo v6** |
-| Métodos | m1/m2 dedup, m3–m5 LZ | m0–m5, `-dup` | m0–m5, `-dup` |
+| Formatos | v4/v5 propios | v4/v5/v6, lee v1–v6 | escribe v7 (`-m6`) y v6 (el resto); lee los dos |
+| Métodos | m1/m2 dedup, m3–m5 LZ | m0–m5, `-dup` | m0–m6, `-dup`; default `-m6` |
 | Dedup | m1/m2 | `-dup` (ODUP/v6) | `-m1`/`-m2`/`-dup` (DUPR) |
 | Integridad | checksums por bloque | CRC + v6 | **CRC-32C + VHASH-128 + `--verify`** |
-| Hilos | limitado | limitado | `-tN`, bloques en paralelo |
-| Presupuesto de memoria | no | no | `-memN` |
+| Hilos | limitado | limitado | `-tN`: bloques en paralelo, y la búsqueda de `-m6` |
+| Presupuesto de memoria | no | no | `-memN` al comprimir (`-m3`..`-m5`), `-MN` al descomprimir |
 | stdin/stdout | sí | sí | sí |
-| Diccionario > RAM | **sí** | sí | no (bloques de 8 MiB) |
-| Plataformas | Linux/Win antiguos | Linux/Win7/32-bit/macOS | Linux x64/x86/ARM64, Win x64/x86, macOS ARM64 |
-| Librería | no | no | `libosrep` C ABI (congelada) |
-| 7-Zip | no | no | plugin `OSREP` (congelado) |
-| Licencia | SREP propietario | legacy | MIT |
-| Tests | — | — | v6, golden, fuzz, diferencial C/Pascal |
+| Diccionario > RAM | **sí** | sí | sí con `-m6`: la entrada no se carga entera, aunque el índice crece con ella; el resto busca por bloque |
+| Plataformas | Linux/Win antiguos | Linux/Win7/32-bit/macOS | Linux x64/x86/ARM64, Win x64/x86; macOS ARM64 teórico, sin probar |
+| Librería | no (existe `libsrep`, aparte) | no | `libosrep` (ABI C, aún no declarada estable) y unidades Pascal |
+| 7-Zip | no | no | plugin `OSREP` |
+| Licencia | "All rights reserved" | derivado de SREP | MIT |
+| Tests | — | — | fixtures v6 y v7, fuzz de v7, diferencial C/Pascal |
 
-## Fortalezas
+## Fortalezas (2026-11-10, sin `-m6`)
 
 - **Mejor ratio default** de la comparación (38,08 MB en `real64.bin`).
 - **Mejor dedup** con zpaq en los dos corpus reales (38–42 % menos archivo).
 - **Integridad y determinismo**: CRC, digest, `--verify`, `.osr` idéntico con
   cualquier `-t`.
-- **Plataformas y librería**: seis binarios y ABI C; SREP/Omega no tienen
-  librería.
-- **Métodos y CLI completos** para el alcance actual: `-m0..-m5`, `-dup`,
+- **Plataformas y librería**: binarios para Linux y Windows, y ABI C.
+- **Métodos y CLI completos** para el alcance de entonces: `-m0..-m5`, `-dup`,
   stdin, `-t`, `-i`, `--verify`.
 
-## Debilidades (ordenadas por impacto)
+## Debilidades (2026-11-10, sin `-m6`; ordenadas por impacto)
 
 1. **Memoria**: 655 MB de encode y 210 MB de decode contra 20–38 MB de
    SREP/Omega. Es el hueco más grande y el que más limita usarlo junto a
@@ -133,12 +144,14 @@ zpaq) no está implementada: la coordinación es externa.
 3. **Ratio a igual `-c64`**: Omega gana; a `-c8 -a32` OSREP empata/gana por
    3 KB pero sigue más lento.
 4. **Diccionario > RAM**: SREP/Omega están diseñados para eso; OSREP no.
-5. **CLI histórico**: faltan `-bar`, `-delete`, `-index=`, `-mem`, `-v`,
-   `-mem`, modos v4/v5 (estos últimos fuera de alcance por diseño).
-6. **Integración zpaq**: el fragmentador no está; la coordinación es
-   externa.
+   (Resuelto con `-m6`, 0.0.15.)
+5. **CLI histórico**: faltan `-bar`, `-index=` y los modos v4/v5 (estos
+   últimos fuera de alcance por diseño). `-mem`, `-v` y `-delete` se
+   añadieron en 0.0.12, 0.0.22 y 0.0.23.
+6. **Integración zpaq**: el fragmentador no estaba; hoy es un parche
+   experimental.
 
-## Qué haría después
+## Qué haría después (lista del 2026-11-10; lo vigente está en `ROADMAP.md`)
 
 1. ~~**Presupuesto de memoria**~~ (hecho en 0.0.12): `-mem128` deja 84 MB y
    38,62 MB de salida en 1,40 s (+1,4 % de ratio); `-mem192`, 164 MB y
@@ -149,8 +162,9 @@ zpaq) no está implementada: la coordinación es externa.
 3. **Velocidad del match finder**: con `-c8` el ratio ya empata/gana a
    Omega; falta bajar el tiempo (1,1 s vs 0,60 s). El `-c` no es comparable
    1:1: Omega usa `-c` como largo de chunk, OSREP como stride.
-4. **Paridad de CLI** que no toque formato: `-bar`, `-delete`, `-v`.
-5. **zpaq-std**: coordinar el fragmentador (lo lleva Wira).
+4. **Paridad de CLI** que no toque formato: ~~`-delete`~~ y ~~`-v`~~ (hechos
+   en 0.0.23 y 0.0.22); `-bar` no.
+5. **zpaq-std**: coordinar el fragmentador (parche experimental hecho).
 
 ## Reproducir
 
@@ -159,5 +173,6 @@ scripts/bench_vs_srep.py --osrep build/osrep --srep /ruta/srep64 \
   --omega /ruta/osrep-linux-x86_64 --input real64.bin
 ```
 
-La memoria se midió con `wait4`/`ru_maxrss`; el script de la tabla está en
+Con un OSREP actual hay que dar el método explícito (`-m3`, `-m5`) para
+repetir estas filas. La memoria se midió con `wait4`/`ru_maxrss`; el script de la tabla está en
 la sesión de benchmark, no se guarda como binario.

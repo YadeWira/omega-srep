@@ -1,11 +1,12 @@
 # API embebible de `-m6` (`osrep_m6.pas`)
 
 **Desde 0.0.16 (2026-11-26).** Para programas que llevan OSREP adentro, como
-PArc (reemplazo de su etapa `srep`, GPL). Es `-m6` (formato `.osr` v7,
-congelado) de memoria a memoria, en una unidad Pascal con los fuentes en C
+PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 0.1.2.
+Es `-m6` (formato `.osr` v7, congelado) de memoria a memoria, en una unidad Pascal con los fuentes en C
 que se pueden copiar a otro repo, como `src/orep`. No reemplaza a
-`libosrep` (la `.so` con ABI de C de `docs/osrep-library.md`, que escribe
-v6): es otra puerta al mismo encoder y decoder.
+`libosrep` (la librería con ABI de C de `docs/osrep-library.md`): es otra
+puerta al mismo encoder y decoder. Esta unidad solo lee y escribe v7; un
+stream v6 da `OSREP_M6_E_VERSION`.
 
 ## Uso
 
@@ -53,25 +54,30 @@ Aparte de la entrada y la salida:
   match, contada en su peor caso, `SrcLen/MinLen`, y con el crecimiento por
   duplicación) y dos trozos de 256 KiB en curso (desde 0.0.18: las
   posiciones que vale la pena buscar, 16 bytes cada una; en el peor caso
-  todas, ~25 MB; con `Threads` > 1, por cada hilo). Medido con
-  6,5 GiB y `-l512`: pico de 416 MB anónimos contra una cota de 1.353 MB;
+  todas, ~25 MB; con `Threads` > 1, por cada hilo). Medido el 2026-11-26
+  (0.0.16, un hilo, antes de los cambios de 0.0.18) con 6,5 GiB y `-l512`: pico de 416 MB anónimos contra una cota de 1.353 MB;
   con 300 MB, 26 contra 73 MB.
 - **Decoder: `OsrepM6DecMem`**, ~1 MiB: cuatro cursores de 64 KiB sobre el
   stream. Escribe en el búfer de salida y copia las fuentes de los matches de
   ahí mismo, así que no guarda páginas ni bloques. Con digest, más un bloque.
-  Medido: 1 MB con 6,5 GiB.
+  Medido (0.0.16): 1 MB con 6,5 GiB.
 
 ## Archivos para copiar
 
 `scripts/build_osrep_unit.sh` arma `osrep-unit-<ver>.tar.gz`:
 
 - `src/pascal/`: `osrep_m6`, `osrep_encoder`, `osrep_decoder`,
-  `osrep_format`, `osrep_tempfile` (desde 0.1.2), `osrep_crc`, `osrep_vhash`,
-  `osrep_aes`;
+  `osrep_format`, `osrep_tempfile` (desde 0.1.2), `osrep_crc`,
+  `osrep_vhash`, `osrep_aes`; y para la línea de comandos como función,
+  `osrep_cli` y `osrep_dedup`;
 - `src/c/`: `osrep_lr.c`, `osrep_match.c`, `osrep_vhash_nh.c`,
-  `osrep_crc_native.c` (no llaman a la libc);
-- `obj/<target>/`: esos cuatro objetos para linux-x86_64, linux-x86,
-  linux-arm64, win64 y win32;
+  `osrep_crc_native.c` y, solo para `osrep_cli`, `osrep_cdc.c` (no llaman a
+  la libc);
+- `obj/`: esos cinco objetos con el target en el nombre
+  (`osrep_lr-win64.o`), para linux-x86_64, linux-x86, linux-arm64, win64 y
+  win32. Las unidades del paquete eligen el suyo al compilar, así que basta
+  un `-Fo<pkg>/obj` (desde 0.0.22). `obj/<target>/` tiene los mismos con el
+  nombre simple. Para otro target hay que compilar `src/c`;
 - `LICENSE` (MIT), `VERSION`, `README.md`.
 
 Con `-dOSREP_NO_NATIVE` todo es Pascal y no hace falta ningún objeto: mismos
@@ -79,7 +85,9 @@ streams, más lento.
 
 ## Pruebas
 
-- `tests/osrep_m6.sh` (también en el CI de macOS):
+Los conteos son los de 0.0.16 (2026-11-26); 0.1.1 sumó pruebas de `Threads`.
+
+- `tests/osrep_m6.sh`:
   - `tests/osrep_m6_test.lpr self` con el build nativo y el de referencia
     (150.108 checks): ida y vuelta de 5 juegos de parámetros × 4 tipos de
     entrada × 6 tamaños, la cota, búfer de salida corto, búfer de decodificar

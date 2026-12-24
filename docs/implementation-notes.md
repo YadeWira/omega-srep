@@ -1,38 +1,51 @@
-# Implementación OSREP 0.0.2 — notas de las Fases 1a/1b (lector y encoder v6)
+# Notas de implementación de OSREP
 
-**Equipo B (clean-room), 2026-11-10.** Este documento registra qué se
-implementó, de dónde sale cada comportamiento y los huecos de `spec/` que
-aparecieron. Nada de esto se dedujo del código legacy: sale de `spec/`,
-`tests/fixtures/` y documentación pública de SREP/VMAC.
+**Equipo B (clean-room). Escritas entre el 2026-11-10 y el 2026-11-11 (0.0.2 a
+0.0.14); revisadas contra el código de 0.1.2 el 2026-12-24.** Tratan sobre
+todo de v6; `-m6` y v7 están en `spec/format-v7.md` y `docs/osrep-m6-api.md`.
+El contrato es `spec/`: si algo de aquí no coincide, manda la spec. Los
+tiempos y las memorias son de la versión que se indica y no se repitieron.
+
+Este documento registra qué se implementó, de dónde sale cada comportamiento
+y los huecos de `spec/` que aparecieron. Nada de esto se dedujo del código
+legacy: sale de `spec/`, `tests/fixtures/` y documentación pública de
+SREP/VMAC.
 
 ## 1. Alcance
 
-- `src/pascal/osrep.lpr`: CLI (encoder, lector, `-d`, `--verify`, `-i`).
-- `src/pascal/osrep_crc.pas`: CRC-32C con tabla software.
-- `src/pascal/osrep_format.pas`: header, footer, bloque, helpers LE.
-- `src/pascal/osrep_aes.pas`: AES-256 para VHASH.
-- `src/pascal/osrep_vhash.pas`: VHASH-128 sin nonce (digest de bloque).
-- `src/pascal/osrep_decoder.pas`: lector v6, Future-LZ multi-bloque, meta
-  `DUPR` y post-paso de `-dup`.
-- `src/pascal/osrep_encoder.pas`: encoder `-m3` con hash chain propio y
-  codificación paralela de bloques (`-tN`; el `.osr` no depende de N).
-- `tests/v6_read.sh`: aceptación del lector.
-- `tests/v6_encode.sh`: aceptación del encoder y de `-dup`.
+- `src/pascal/osrep.lpr`: el programa: señales y códigos de salida.
+- `src/pascal/osrep_cli.pas`: la línea de comandos, también como función
+  (`OsrepRunArgs`, `osrep_run`).
+- `src/pascal/osrep_format.pas`: header, footer, bloque, helpers LE, versión.
+- `src/pascal/osrep_crc.pas`: CRC-32C.
+- `src/pascal/osrep_aes.pas`, `osrep_vhash.pas`: AES-256 y VHASH-128 sin nonce
+  (digest de bloque).
+- `src/pascal/osrep_decoder.pas`: lector de v6 (Future-LZ multi-bloque, meta
+  `DUPR`, post-paso de `-dup`) y de v7.
+- `src/pascal/osrep_encoder.pas`: `-m0`..`-m5` con bloques en paralelo, y
+  `-m6`.
+- `src/pascal/osrep_dedup.pas`: los chunkers y el meta `DUPR`.
+- `src/pascal/osrep_tempfile.pas`: temporal que borra el sistema (stdin).
+- `src/pascal/osrep_codec.pas`: API Pascal que usa la librería.
+- `src/pascal/osrep_m6.pas`: API embebible de `-m6`.
+- `src/c/`: chunkers, match finders (`osrep_match.c`, `osrep_lr.c`), CRC-32C y
+  el NH de VHASH. Cada uno tiene su referencia en Pascal
+  (`-dOSREP_NO_NATIVE`).
 
 No hay v1–v5 ni código de SREP.
 
-Compilar y probar:
+Probar (cada script compila lo que necesita):
 
 ```sh
-fpc -Mobjfpc -O2 -Sh -Fu./src/pascal -FU./tests/tmp/units \
-    -FE./tests/tmp/build ./src/pascal/osrep.lpr
 ./tests/v6_read.sh
 ./tests/v6_encode.sh
+./tests/v7_longrange.sh
 ```
 
 ## 2. La diferencia importante: los fixtures v6 son Future-LZ
 
-`spec/payload.md` §3 describe el record como LZ normal:
+La primera versión de `spec/payload.md` describía el record como LZ normal
+(la spec actual ya no):
 
 ```
 lit_len | match_len | distance
@@ -89,7 +102,8 @@ puntero de source.
 
 ## 3. CRC-32C: parámetros que fijan los fixtures
 
-`spec/format-v6.md` dice solo "CRC-32C". Los fixtures usan:
+La primera versión de `spec/format-v6.md` decía solo "CRC-32C"; hoy los
+parámetros están en su §2.5. Los fixtures usan:
 
 - polinomio reflejado `0x82F63B78` (Castagnoli),
 - valor inicial `0`,
@@ -134,8 +148,11 @@ el id se ignora; el fixture `text-hashnone-m3.osr` lo cubre.
   bloques; `stat_size` = suma de `statsize`.
 - Bloques: header de 16 bytes, `block_crc` sobre `digest || records ||
   literales` tal como están en disco. `--verify` no descomprime.
-- `literal_bytes == origsize` y `statsize != 0` ⇒ corrupto.
-- `statsize == 0` ⇒ `literal_bytes == origsize` (bloque guardado).
+- `literal_bytes == origsize` y `statsize != 0`: la spec dice corrupto, pero
+  el lector lo acepta (pasa por el decoder de ventana). Punto abierto en
+  `format-v6.md` §8.
+- `statsize == 0` con `literal_bytes < origsize` es válido si matches de
+  bloques anteriores cubren el resto.
 - Multi-bloque: `block_start` es la suma de los `origsize` anteriores. El
   `running_skip` se reinicia en cada bloque, pero **el `skip` se suma antes de
   calcular `source`** (`source = block_start + Σ skip`), que es lo que hacen
@@ -145,7 +162,8 @@ el id se ignora; el fixture `text-hashnone-m3.osr` lo cubre.
   fixture `text-b1mb-m3.osr` (4 bloques) lo verifica.
 - Meta `DUPR` solo con `flags.bit0`: `meta_offset + meta_size` termina en el
   footer, magic `DUPR`, versión 1 y `meta_crc` sobre todo el meta menos sus
-  últimos 4 bytes. El contenido de la tabla de chunks no se interpreta.
+  últimos 4 bytes. `--verify` no interpreta la tabla de chunks; `-d` e `-i`
+  sí.
 - Cualquier byte entre el último bloque y el footer/meta, o cualquier tamaño
   que no cuadre, es corrupto (exit 4).
 
@@ -155,24 +173,25 @@ El encoder es propio: un **hash chain** de 4 bytes, greedy, dentro de cada
 bloque. No reproduce el stream de SREP ni el de 3.0.0; solo produce un v6
 válido que el lector reconstruye. Parámetros:
 
-- `-bN` tamaño de bloque (default 8 MiB). Los matches se restringen al bloque
-  actual (`source >= block_start`, `destination + length <= block_start +
-  origsize`).
+- `-bN` tamaño de bloque (default 8 MiB; un número solo son MB desde 0.0.23).
+  Los matches se restringen al bloque actual (`source >= block_start`,
+  `destination + length <= block_start + origsize`).
 - `-lN` largo mínimo de match (default 4; se eleva a 4 porque el hash es de 4
-  bytes).
+  bytes). `-m4`/`-m5` usan un hash de 8, 16 o 32 bytes desde `-l8`, `-l16` y
+  `-l32`.
 - `-cN` paso de inserción en el hash chain (default 1).
 - `-aN[/M]` profundidad máxima de la cadena (default 16; `M` se acepta y se
-  ignora).
+  ignora). `-m5` usa el doble, con tope 256.
 - `--seed=N`: semilla determinista. El seed de 32 bytes sale de `SplitMix64`
   con `N xor 0xD1B54A32D192ED03`; no se usa aleatoriedad del sistema.
 - `-hash-` escribe `hash_id=1/hash_size=0`, sin seed ni digest.
 - `-m0`: stream stored (sin LZ ni dedup); `-m1`/`-m2`: dedup fijo/CDC con
   cuerpo stored; `-m3..-m5`: LZ greedy/lazy/profundo. `-dup` es un pre-paso
-  que combina con cualquiera de los métodos.
+  que combina con `-m0`..`-m5` (con `-m6` es un error).
 
-El parse es greedy de izquierda a derecha: en cada `destination` busca el
-match más largo en el hash chain, y si no llega a `-l` emite un literal. Los
-matches quedan no solapados en destination y en orden de destination; después
+El parse de `-m3` es greedy de izquierda a derecha (`-m4` y `-m5` miran
+también un byte más adelante): en cada `destination` busca el match más largo
+en el hash chain, y si no llega a `-l` emite un literal. Los matches quedan no solapados en destination y en orden de destination; después
 se ordenan por `source` para escribir `(skip, length, distance)`, con
 `skip = source - source_anterior` y el anterior inicializado en `block_start`.
 Los literales se generan recorriendo los huecos de destination y la cola. El
@@ -193,32 +212,11 @@ y los CRC.
 
 ## 5. CLI y `-i`
 
-- `--version` → `OSREP 0.0.2 (2026-11-10)`.
-- `osrep -m3 [opciones] <input> [<output>]`: comprime; salida por defecto
-  `<input>.osr`. Opciones: `-b`, `-l`, `-c`, `-a`, `-t`, `-mem`, `--seed`,
-  `-hash-`.
-- `-d <archive> [<output>]`: salida derivada (`x.osr` → `x`; si no termina en
-  `.osr`, `x` → `x.out`). `-` como salida escribe a stdout. Con `-dup`, la
-  salida es la entrada original restaurada.
-- `--verify <archive>`: valida header, footer, cada `block_crc`, `blocks_crc`,
-  `meta_crc`, contadores y tamaños. No descomprime.
-- `-i <archive>`: salida estable key=value, sin path:
-
-```
-OSREP v6
-blocks=1
-max_match=8388608
-original_size=4194304
-stat_size=7
-meta_size=0
-hash_id=4
-hash_size=16
-```
-
-- Exit codes: 0 OK, 2 cmdline, 3 I/O, 4 datos dañados.
-- `max_match` es el campo 8 del header; OSREP escribe ahí el tamaño de bloque.
-  Los fixtures de Omega SREP traen `8388584`, así que `-i` usa el nombre real
-  del campo y no promete que sea el bloque en archivos ajenos.
+El contrato completo (opciones, `-i`, códigos de salida) está en
+`spec/cli.md`. Un detalle que explica `-i`: `max_match` es el campo del
+header donde OSREP escribe el tamaño de bloque. Los fixtures de Omega SREP
+traen `8388584`, así que `-i` usa el nombre real del campo y no promete que
+sea el bloque en archivos ajenos.
 
 ### 5.1. Presupuesto de memoria (`-mem`)
 
@@ -233,19 +231,19 @@ El costo por hilo/bloque del encoder LZ es:
 `-memN` (sin sufijo = MB) toma el mayor bloque potencia de dos que quepa con
 8 hilos, y después limita los hilos que realmente corren. Elegir el bloque
 para 8 y no para `-t` es lo que conserva la garantía de que `-t` no cambia el
-archivo. Solo aplica a `-m3..-m5`: `-m0..-m2` no reservan Prev/Head, y `-dup`
-o stdin ya bufferizan la entrada completa.
+archivo. Solo aplica a `-m3..-m5`: `-m0..-m2` no reservan Prev/Head, `-m6` no
+lo usa y `-dup` carga la entrada completa aparte.
 
-Medido en `real64.bin` con `-m5`: `-mem128` → bloque 1 MiB, 38.619.776,
+Medido en `real64.bin` con `-m5` (0.0.12): `-mem128` → bloque 1 MiB, 38.619.776,
 1,40 s, 84 MB de RSS; `-mem192` → 2 MiB, 38.336.931, 1,17 s, 164 MB.
 
-## 6. Pruebas
+## 6. Pruebas de v6
 
 `tests/v6_read.sh`:
 
 1. Compila con FPC 3.2.2.
 2. Genera las entradas con `tests/golden/inputs.sh`.
-3. Decodifica los 9 fixtures no-dup (incluye `text-b1mb-m3` de 4 bloques y
+3. Decodifica los fixtures no-dup (incluye `text-b1mb-m3` de 4 bloques y
    `text-hashnone-m3` sin digest) y compara byte a byte con la entrada.
 4. `-d` de `text-dup-m3.osr` restaura los 4 MiB de `text.bin`.
 5. `--verify` sobre los 10 (incluye `text-dup-m3.osr` y su `meta_crc`).
@@ -272,46 +270,29 @@ Medido en `real64.bin` con `-m5`: `-mem128` → bloque 1 MiB, 38.619.776,
 8. Vuelve a correr `tests/v6_read.sh` para comprobar que el lector no se
    rompió.
 
-Resultado actual: `v6_read: PASS` y `v6_encode: PASS`.
+## 7. Huecos de `spec/` y límites
 
-Resultado actual: `v6_read: PASS`.
+Los huecos que aparecieron al principio (digest VHASH-128, orden de
+`running_skip`, identidad global, obligaciones del encoder, `-dup`) ya están
+cerrados en la spec. Quedan:
 
-## 7. Huecos de `spec/` / límites (para el Equipo A)
-
-La spec `14cfd76`/`931effa` cerró el digest VHASH-128, el orden de
-`running_skip`, la identidad global y las obligaciones del encoder. Quedan:
-
-1. **`-dup` de escritura.** Resuelto: `osrep_dedup.pas` hace CDC orden-1
-   (4 KiB mínimo, ~64 KiB promedio, 520 KiB máximo), deduplica chunks
-   exactos y escribe el meta `DUPR`; el encoder comprime el cuerpo con
-   `flags.bit0` y el lector lo restaura. Queda comparar el CDC con
-   zpaq-std/zpaqfranz.
-2. **Otros `hash_id`.** La tabla declara MD5 (0), SHA-1 (2), SHA-512 (3) y
+1. **Otros `hash_id`.** La tabla declara MD5 (0), SHA-1 (2), SHA-512 (3) y
    SipHash-2-4 (5), pero el lector solo verifica VHASH-128 (4) y el caso sin
-   digest. Con esos ids `-d` y `--verify` dan “digest type not supported”
-   (exit 4; `OSREP_E_UNSUPPORTED` en la librería). No hay fixtures para ellos.
-3. **Opciones de encoder no equivalentes a SREP.** `-m4`/`-m5` existen
-   (lazy y cadena más profunda) pero no replican exactamente los métodos de
-   SREP; `-aN/M` ignora `M`; `-c` es el paso de inserción del hash chain y
-   `-l` el mínimo de match. La spec no fija estos detalles porque el
-   match finder es libre, pero conviene documentarlos en la CLI.
-4. **`-i` de `-dup`.** Resuelto el 2026-11-10: `original_size` sigue siendo
-   el cuerpo deduplicado (101907 en `text-dup-m3.osr`), y `-i` agrega
-   `restored_size=4194304`, el tamaño final, cuando el flag `-dup` está
-   puesto. `TArchiveInfo` ahora lleva `OutputSize`.
-5. **Multiplataforma.** El código es Pascal puro; no se probó i386, ARM64 ni
-   Windows en esta fase. No hay código nativo todavía.
+   digest. Con esos ids `-d` y `--verify` dan "digest type not supported"
+   (exit 4; `OSREP_E_UNSUPPORTED` en la librería). No hay fixtures para
+   ellos.
+2. **Métodos no equivalentes a los de SREP.** `-m4`/`-m5` no replican los de
+   SREP; `-aN/M` ignora `M`; `-c` es el paso de inserción. La spec no lo
+   fija porque el match finder es libre; `spec/cli.md` lo documenta.
+3. **Los demás puntos abiertos** están en `spec/format-v6.md` §8, y los
+   límites conocidos al final de `spec/cli.md`.
 
 ## 8. Lo que no se hizo
 
-- MD5/SHA-1/SHA-512/SipHash como digest (solo VHASH-128 y sin digest).
-- v1–v5 y compatibilidad con SREP.
-- AES/SIMD y la matriz de plataformas.
-- El ratio a igual `-l64 -c64` frente a Omega `-m4`.
-- La integración con zpaq-std (fragmentador), pendiente de coordinar.
-
-Ya están: `-m0..-m5`, `-dup` de escritura, stdin/stdout, CDC/match/CRC
-nativos y `-t`.
+- MD5/SHA-1/SHA-512/SipHash como digest.
+- v1–v5 y compatibilidad con los contenedores de SREP.
+- SIMD, prefetch y AES por hardware. Una ruta AVX2 para comparar matches se
+  probó y se descartó (`docs/benchmarks.md`).
 
 ## 9. L0 de `libosrep` (2026-11-10)
 
@@ -327,11 +308,12 @@ La librería no reimplementa el formato: envuelve el mismo `EncodeToStream` y
 - `src/pascal/osrep_crc.pas`: la tabla CRC-32C se inicializa al cargar la
   unidad, no en la primera llamada, para que no haya una carrera entre hilos.
 - `include/osrep.h`: `osrep_options`, `osrep_compress`, `osrep_decompress`,
-  `osrep_free`, `osrep_last_error`, `osrep_version`.
+  `osrep_free`, `osrep_last_error`, `osrep_version`; desde 0.0.19 también
+  `osrep_run`.
 - `src/lib/osrep_lib.pas`: `library` FPC con `exports`, `IsMultiThread` y
   `threadvar` para el error; ninguna excepción cruza la ABI.
 - `src/lib/build.sh` y `src/lib/test_lib.c`; `tests/lib.sh` compila la
-  librería, corre 73 checks propios, el corpus, 4 hilos, y compara el `.osr`
+  librería, corre sus checks propios, el corpus, 4 hilos, y compara el `.osr`
   con el del CLI (default y `--seed=7`), además de leer los fixtures v6 y
   `text-dup-m3.osr` desde la librería.
 - `src/lib/osrep7z.c`: el plugin de 7-Zip en el mismo `.so`, método `OSREP`
@@ -340,9 +322,12 @@ La librería no reimplementa el formato: envuelve el mismo `EncodeToStream` y
   `37F03 OSREP`, y prueba `-m0=OSREP`, `-m0=OSREP -m1=LZMA2`, `-ms=1m`
   (varias llamadas al plugin), `7z t` y (en el fork) `-m0=OSREP -m1=zstd`
   con todos los archivos de vuelta; un archivo dañado falla con "Data
-  Error". El plugin lee el bloque entero en memoria (el reader v6 necesita
-  el footer) y llama a `osrep_compress`/`osrep_decompress`; zpaq-std no
-  entra todavía.
+  Error". El plugin lee el bloque entero en memoria (el reader necesita
+  el footer) y llama a `osrep_compress`/`osrep_decompress`.
+
+### 9.1. Código nativo
+
+Los tiempos de esta sección son del 2026-11-10/11 (0.0.4 a 0.0.11).
 
 El chunk scan del CDC tiene una implementación C (`src/c/osrep_cdc.c`) con
 el mismo resultado que la de Pascal; `tests/native_cdc.sh` compila los dos
@@ -356,7 +341,8 @@ hash chain, lazy y profundidad; `tests/native_match.sh` compara los `.osr`
 contra `-dOSREP_NO_NATIVE`. En `real64.bin`: `-m3` 1,33→1,03 s, `-m4`
 1,43→1,16 s, `-m5` 1,53→1,14 s, con los mismos bytes. Para `-m4`/`-m5` con
 `-l >= 8` usa un hash de 8 bytes; con `-l >= 16`, uno de 16 (en `-m3` no,
-para no cambiar el fixture `-m3 -l64`). `-m5 -l64 -c64` queda en
+para no cambiar el fixture `-m3 -l64`), y con `-l >= 32`, uno de 32
+(0.0.11). `-m5 -l64 -c64` queda en
 51,00 MB / 0,93 s; con `-c8 -a32`, 49,81 MB / 1,14 s.
 
 El CRC-32C nativo (`src/c/osrep_crc_native.c`) usa la instrucción `crc32` con
@@ -377,8 +363,7 @@ contra el `origsize` del header antes de reservar la salida y, en un archivo
 `-dup` es el cuerpo deduplicado (101907 en `text-dup-m3.osr`), no los 4 MiB
 restaurados.
 
-
-## 7. Decoder: por bloques, streaming y `-dup`
+## 10. Decoder de v6: por bloques, streaming y `-dup`
 
 `ScanBlockLocality` lee headers y records una vez y elige el camino:
 
@@ -400,11 +385,12 @@ restaurados.
 
 `-dup` se decodifica en dos etapas: el body (por bloques o streaming) y el
 meta `DUPR`. Si `original_size > 32 MiB`, el body va a un archivo temporal
-(`GetTempFileName`) y `RestoreDupFileToStream` lee los chunks por offset.
+privado (`OsrepCreateTempStream`, en `--temp` o el directorio del sistema) y `RestoreDupFileToStream` lee los chunks por offset.
 `RestoreDupCore` guarda los chunks únicos como offsets al body (sin
 copiarlos), preasigna la salida o la escribe en streaming, y valida tamaños;
-eso elimina el O(n²) y el pico de 3,2 GB anterior. En `real64.bin`:
+eso elimina el O(n²) y el pico de 3,2 GB anterior. En `real64.bin` (0.0.14):
 42 MB / 1,16 s.
 
-`DecodeToBytes` usa los mismos caminos: el buffer de salida es el resultado,
+`DecodeToBytes` usa los mismos caminos, pero con `-dup` deja el body en memoria
+en vez de en un temporal: el buffer de salida es el resultado,
 sin la copia global de literales y matches.
