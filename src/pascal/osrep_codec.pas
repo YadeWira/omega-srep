@@ -14,7 +14,7 @@ uses
   SysUtils, Classes, osrep_format, osrep_encoder, osrep_decoder, osrep_dedup;
 
 const
-  OsrepApiVersion = 2;
+  OsrepApiVersion = 3;
 
   { osrep.h error codes }
   OsrepOk = 0;
@@ -38,17 +38,18 @@ type
   end;
 
   TOsrepOptions = record
-    Method: LongInt;        { 0, 3, 4 or 5 }
-    Format: LongInt;        { 0 or 6 }
+    Method: LongInt;        { 0 = 3; 1..6 }
+    Format: LongInt;        { 0 = the method's; 6, or 7 with method 6 }
     Dedup: LongInt;         { 0 = off, 1 = -dup }
-    Threads: LongInt;       { accepted; the MVP encoder is single-threaded }
+    Threads: LongInt;       { 0 = one per CPU, up to 8 }
     Seed: QWord;            { 0 = the CLI's default deterministic seed }
     BlockSize: QWord;       { 0 = 8 MiB }
     MaxOutput: QWord;       { 0 = no extra cap when decompressing }
-    MinMatch: LongWord;     { 0 = 4 }
+    MinMatch: LongWord;     { 0 = 4; method 6: under 32 = 512 }
     ChainDepth: LongWord;   { 0 = 16 }
     Stride: LongWord;       { 0 = 1 }
     Digest: LongInt;        { -1 = default, 0 = none, 1 = VHASH-128 }
+    Align: LongWord;        { method 6: 0 = 16 }
   end;
 
 function DefaultOsrepOptions: TOsrepOptions;
@@ -86,6 +87,7 @@ begin
   Result.ChainDepth := 16;
   Result.Stride := 1;
   Result.Digest := 1;
+  Result.Align := 0;
 end;
 
 function DedupChunkerFor(Method: LongInt): TDedupChunker;
@@ -98,12 +100,13 @@ end;
 
 procedure OsrepCheckOptions(const Opt: TOsrepOptions; Encoding: Boolean);
 begin
-  if (Opt.Method < 0) or (Opt.Method > 5) then
+  if (Opt.Method < 0) or (Opt.Method > 6) then
     raise EOsrepApiError.Create(OsrepEUnsupported,
-      Format('method %d is not implemented (only -m1..-m5)', [Opt.Method]));
-  if (Opt.Format <> 0) and (Opt.Format <> OsrepVersion) then
+      Format('method %d is not implemented (only -m1..-m6)', [Opt.Method]));
+  if (Opt.Format <> 0) and (Opt.Format <> OsrepVersion) and
+     not ((Opt.Format = OsrepVersionV7) and (Opt.Method = 6)) then
     raise EOsrepApiError.Create(OsrepEUnsupported,
-      Format('format %d is not implemented (only v6)', [Opt.Format]));
+      Format('format %d is not implemented (6, or 7 with method 6)', [Opt.Format]));
   if (Opt.Dedup < -1) or (Opt.Dedup > 1) then
     raise EOsrepApiError.Create(OsrepEArg,
       Format('invalid dedup value %d', [Opt.Dedup]));
@@ -113,6 +116,12 @@ begin
   if (Opt.Digest < -1) or (Opt.Digest > 1) then
     raise EOsrepApiError.Create(OsrepEArg,
       Format('invalid digest value %d', [Opt.Digest]));
+  if Encoding and (Opt.Method = 6) and (Opt.Dedup = 1) then
+    raise EOsrepApiError.Create(OsrepEArg,
+      'method 6 does not combine with dedup');
+  if Opt.Align > 4096 then
+    raise EOsrepApiError.Create(OsrepEArg,
+      Format('invalid align value %d (up to 4096)', [Opt.Align]));
   if Encoding and (Opt.BlockSize > QWord(High(LongInt))) then
     raise EOsrepApiError.Create(OsrepEArg, 'block size is too large');
 end;
@@ -139,6 +148,8 @@ begin
     Result.Seed := SeedFromNumber(0)
   else
     Result.Seed := SeedFromNumber(Opt.Seed);
+  if Opt.Align <> 0 then
+    Result.Align := Opt.Align;
   if Opt.Digest >= 0 then
     Result.UseHash := Opt.Digest <> 0;
 end;
@@ -224,78 +235,116 @@ begin
       'the output is the input file itself: ' + OutPath);
 end;
 
-procedure OsrepCompressFile(const InPath, OutPath: string;
-  const Opt: TOsrepOptions);
-var
-  InStream, OutStream: TFileStream;
-  EncOpt: TEncoderOptions;
-  Data: TBytes;
-  Dedup: TDedupResult;
-  BodyStream: TMemoryStream;
-begin
-  OsrepCheckOptions(Opt, True);
-  CheckNotSameFile(InPath, OutPath);
-  EncOpt := OptionsToEncoder(Opt);
-  if (Opt.Dedup = 1) or (Opt.Method in [1, 2]) then
-  begin
-    try
-      InStream := TFileStream.Create(InPath, fmOpenRead or fmShareDenyWrite);
-    except
-      on E: Exception do
-        raise EOsrepApiError.Create(OsrepEIo,
-          'cannot open input: ' + InPath + ': ' + E.Message);
-    end;
-    try
-      if InStream.Size > Int64(High(SizeInt)) then
-        raise EOsrepApiError.Create(OsrepEMemory, 'input is too large');
-      SetLength(Data, MemLen(InStream.Size));
-      if Length(Data) > 0 then
-        StreamReadAll(InStream, @Data[0], QWord(Length(Data)));
-    finally
-      InStream.Free;
-    end;
-    BuildDedup(Data, DedupChunkerFor(Opt.Method), Dedup);
-    Data := nil;
-    BodyStream := TBytesStream.Create(Dedup.Body);
-    try
-      try
-        OutStream := TFileStream.Create(OutPath, fmCreate);
-      except
-        on E: Exception do
-          raise EOsrepApiError.Create(OsrepEIo,
-            'cannot create output: ' + OutPath + ': ' + E.Message);
-      end;
-      try
-        EncodeToStream(BodyStream, OutStream, EncOpt, Dedup.Meta);
-      finally
-        OutStream.Free;
-      end;
-    finally
-      BodyStream.Free;
-    end;
-    Exit;
+{ An existing output is replaced only when the new one is complete, and a
+  failed call leaves nothing behind, as in the command line. }
+type
+  TOutputFile = record
+    Stream: TFileStream;
+    Path: string;     { what is being written; '' = nothing to delete }
+    Final: string;    { the file Path replaces, or '' }
   end;
+
+procedure OpenOutput(out F: TOutputFile; const OutPath: string;
+  Archive: TArchiveReader);
+var
+  Real: string;
+begin
+  F.Stream := nil;
+  F.Path := '';
+  F.Final := '';
+  Real := OsrepResolveLink(OutPath);
   try
-    InStream := TFileStream.Create(InPath, fmOpenRead or fmShareDenyWrite);
+    if OsrepBeginReplace(Real, F.Stream, F.Path) then
+    begin
+      F.Final := Real;
+      Exit;
+    end;
+  except
+    on E: Exception do
+      raise EOsrepApiError.Create(OsrepEIo,
+        'cannot write output: ' + OutPath + ': ' + E.Message);
+  end;
+  if (Archive <> nil) and OsrepIsRegularFile(OutPath) then
+    Archive.Verify;
+  try
+    F.Stream := TFileStream.Create(OutPath, fmCreate);
+  except
+    on E: Exception do
+      raise EOsrepApiError.Create(OsrepEIo,
+        'cannot create output: ' + OutPath + ': ' + E.Message);
+  end;
+  if OsrepIsRegularFile(OutPath) then
+    F.Path := OutPath;
+end;
+
+procedure KeepOutput(var F: TOutputFile);
+begin
+  FreeAndNil(F.Stream);
+  if F.Final <> '' then
+    OsrepEndReplace(F.Path, F.Final);
+  F.Path := '';
+end;
+
+procedure DropOutput(var F: TOutputFile);
+begin
+  FreeAndNil(F.Stream);
+  if F.Path <> '' then
+    SysUtils.DeleteFile(F.Path);
+end;
+
+function OpenInput(const InPath: string): TFileStream;
+begin
+  if DirectoryExists(InPath) then
+    raise EOsrepApiError.Create(OsrepEIo, 'the input is a directory: ' + InPath);
+  try
+    Result := TFileStream.Create(InPath, fmOpenRead or fmShareDenyWrite);
   except
     on E: Exception do
       raise EOsrepApiError.Create(OsrepEIo,
         'cannot open input: ' + InPath + ': ' + E.Message);
   end;
+end;
+
+procedure OsrepCompressFile(const InPath, OutPath: string;
+  const Opt: TOsrepOptions);
+var
+  InStream: TFileStream;
+  Src: TStream;
+  F: TOutputFile;
+  EncOpt: TEncoderOptions;
+  Data: TBytes;
+  Dedup: TDedupResult;
+begin
+  OsrepCheckOptions(Opt, True);
+  CheckNotSameFile(InPath, OutPath);
+  EncOpt := OptionsToEncoder(Opt);
+  Dedup.Meta := nil;
+  InStream := OpenInput(InPath);
+  Src := InStream;
   try
-    try
-      OutStream := TFileStream.Create(OutPath, fmCreate);
-    except
-      on E: Exception do
-        raise EOsrepApiError.Create(OsrepEIo,
-          'cannot create output: ' + OutPath + ': ' + E.Message);
+    if (Opt.Dedup = 1) or (Opt.Method in [1, 2]) then
+    begin
+      if InStream.Size > Int64(High(SizeInt)) then
+        raise EOsrepApiError.Create(OsrepEMemory, 'input is too large');
+      SetLength(Data, MemLen(InStream.Size));
+      if Length(Data) > 0 then
+        StreamReadAll(InStream, @Data[0], QWord(Length(Data)));
+      BuildDedup(Data, DedupChunkerFor(Opt.Method), Dedup);
+      Data := nil;
+      Src := TBytesStream.Create(Dedup.Body);
+      Dedup.Body := nil;
     end;
+    OpenOutput(F, OutPath, nil);
     try
-      EncodeToStream(InStream, OutStream, EncOpt);
-    finally
-      OutStream.Free;
+      EncodeToStream(Src, F.Stream, EncOpt, Dedup.Meta);
+      KeepOutput(F);
+    except
+      DropOutput(F);
+      raise;
     end;
   finally
+    if Src <> InStream then
+      Src.Free;
     InStream.Free;
   end;
 end;
@@ -303,34 +352,34 @@ end;
 procedure OsrepDecompressFile(const InPath, OutPath: string;
   const Opt: TOsrepOptions);
 var
+  InStream: TFileStream;
   Reader: TArchiveReader;
-  OutStream: TFileStream;
+  F: TOutputFile;
   Info: TArchiveInfo;
 begin
   OsrepCheckOptions(Opt, False);
   CheckNotSameFile(InPath, OutPath);
-  Reader := TArchiveReader.Create(InPath);
+  InStream := OpenInput(InPath);
+  Reader := nil;
   try
+    Reader := TArchiveReader.CreateFromStream(InStream, False);
     Reader.MaxOutput := Opt.MaxOutput;
     Reader.ReadInfo(Info);
     if (Opt.MaxOutput > 0) and (Info.OutputSize > Opt.MaxOutput) then
       raise EOsrepApiError.Create(OsrepEMemory,
         Format('output size %d exceeds max_output %d',
           [Info.OutputSize, Opt.MaxOutput]));
+    OpenOutput(F, OutPath, Reader);
     try
-      OutStream := TFileStream.Create(OutPath, fmCreate);
+      Reader.DecodeToStream(F.Stream);
+      KeepOutput(F);
     except
-      on E: Exception do
-        raise EOsrepApiError.Create(OsrepEIo,
-          'cannot create output: ' + OutPath + ': ' + E.Message);
-    end;
-    try
-      Reader.DecodeToStream(OutStream);
-    finally
-      OutStream.Free;
+      DropOutput(F);
+      raise;
     end;
   finally
     Reader.Free;
+    InStream.Free;
   end;
 end;
 

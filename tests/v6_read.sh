@@ -162,6 +162,9 @@ printf '%s\n' "$INFO" | grep -qx 'original_size=101907' || \
 printf '%s\n' "$INFO" | grep -qx 'restored_size=4194304' || \
   fail "-i -dup restored_size: $INFO"
 
+"$BIN" -m6 "$IN/tiny.bin" "$TMP/i7.osr"
+[ "$("$BIN" -i "$TMP/i7.osr" | head -1)" = "OSREP v7" ] || fail "-i of a v7 archive"
+
 echo "== stdout output =="
 "$BIN" -d "$ROOT/tests/fixtures/v6/tiny-m1.osr" - | cmp - "$IN/tiny.bin" || \
   fail "-d to stdout"
@@ -373,5 +376,14 @@ fi
 [ -c /dev/null ] || fail "/dev/null is gone"
 rm -rf "$O"
 set -e
+
+echo "== numbers over 32 bits, a directory as the input =="
+cli_err 'invalid -l minimum match' -m3 -l4gb "$S/z.bin" "$S/o.osr"
+cli_err 'invalid -c stride' -m3 -c4294967297 "$S/z.bin" "$S/o.osr"
+cli_err 'invalid -a chain depth' -m3 -a4294967297 "$S/z.bin" "$S/o.osr"
+for a in "-m6" "-m1" "-d"; do
+  rc=0; "$BIN" $a "$S" "$S/o.osr" 2>"$S/err" || rc=$?
+  [ "$rc" -eq 3 ] && grep -q 'is a directory' "$S/err" || fail "$a directory: rc=$rc"
+done
 
 echo "v6_read: PASS"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Inputs around 2^31 bytes through the methods that hold the input in memory
+# Inputs over 2^32 bytes with -m6 and -m3, and around 2^31 bytes through the methods that hold the input in memory
 # (-m1, -m2, -dup) and the in-memory library calls: up to 0.1.1 they wrote an
 # empty or zero-filled archive with exit code 0.  Needs about 5 GB of disk in
 # TMPDIR and 5 GB of memory; run it separately (about two minutes).
@@ -40,4 +40,21 @@ done
 "$T/osrep" -m1 "$T/in" "$T/a.osr" && cmp "$T/a.osr" "$T/b.osr" || fail "-m1 stdin: other bytes"
 rm -f "$T/a.osr" "$T/b.osr"
 "$T/big_2gib" "$T/in" || fail "library calls in memory"
+
+# over 2^32: the same blocks at the start and past 4 GiB, a hole between
+python3 - "$T/in" <<'PY'
+import os, sys
+with open(sys.argv[1], 'r+b') as f:
+    head = f.read(24 << 20)
+    f.truncate(24 << 20)
+    f.seek((4 << 30) + 12345)
+    f.write(head + b'the tail past 2^32')
+PY
+for o in "-m6" "-m3"; do
+  "$T/osrep" $o "$T/in" "$T/a.osr" || fail "$o over 4 GiB: encode"
+  "$T/osrep" -d "$T/a.osr" - | cmp - "$T/in" || fail "$o over 4 GiB: round trip"
+  echo "  $o over 4 GiB ok"
+done
+"$T/osrep" -m6 "$T/in" "$T/a.osr"
+[ "$(wc -c < "$T/a.osr")" -lt 26000000 ] || fail "-m6: the repeat past 4 GiB was not found"
 echo "big_2gib: all checks passed"

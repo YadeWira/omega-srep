@@ -1409,7 +1409,9 @@ var
   LrThreads: LongInt;
   LitBuf: TBytes;
   LitLen: SizeInt;
+  HashCtx: TVhashContext;
 begin
+  HashCtx.Ready := False;
   InSize := QWord(InStream.Size);
 
   MinLen := Opt.MinMatch;
@@ -1524,7 +1526,7 @@ begin
 
     Digest := nil;
     if Opt.UseHash then
-      if not Vhash128(Opt.Seed, Block, 0, SizeInt(BE - BS), Digest) then
+      if not Vhash128Keyed(HashCtx, Opt.Seed, Block, 0, SizeInt(BE - BS), Digest) then
         raise EOsrepError.Create(3, 'encoder: VHASH failed');
     { the payload is the digest, then the literals; its CRC goes in the
       block header before it }

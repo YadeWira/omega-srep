@@ -131,9 +131,21 @@ static void error_paths(void) {
   check(osrep_last_error()[0] != '\0', "last_error explains the failure", "");
 
   osrep_options_default(&o);
-  o.method = 6;
+  o.method = 7;
   rc = osrep_compress("x", 1, &out, &outn, &o);
-  check(rc == OSREP_E_UNSUPPORTED, "method 6 is E_UNSUPPORTED", "");
+  check(rc == OSREP_E_UNSUPPORTED, "method 7 is E_UNSUPPORTED", "");
+  o.method = 3;
+  o.format = 7;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_UNSUPPORTED, "method 3 has no format 7", "");
+  o.method = 6;
+  o.dedup = 1;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_ARG, "method 6 with dedup is E_ARG", "");
+  osrep_options_default(&o);
+  o.align = -1;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_ARG, "a negative align is E_ARG", "");
   osrep_options_default(&o);
   o.dedup = 2;
   rc = osrep_compress("x", 1, &out, &outn, &o);
@@ -384,6 +396,19 @@ static void file_api(void) {
   rc = osrep_decompress_file(back, back, &o);
   check(rc == OSREP_E_IO, "decompress: output = input refused", "");
 
+  /* a failed call leaves an existing output as it was, and no new one */
+  check(write_file(back, "precious", 8), "write the old output", "");
+  rc = osrep_decompress_file(in, back, &o);
+  check(rc == OSREP_E_DATA, "not an archive: E_DATA", "");
+  b = read_file(back, &bn);
+  check(b != NULL && bn == 8 && memcmp(b, "precious", 8) == 0,
+        "the old output is still there", "");
+  free(b);
+  rc = osrep_decompress_file(in, missing, &o);
+  b = read_file(missing, &bn);
+  check(rc == OSREP_E_DATA && b == NULL, "no output after a failure", "");
+  free(b);
+
   rc = osrep_compress_file(missing, arc, NULL);
   check(rc == OSREP_E_IO, "a missing input file is E_IO", "");
   rc = osrep_compress_file(NULL, arc, NULL);
@@ -461,6 +486,32 @@ int main(int argc, char **argv) {
     free(d);
     return 0;
   }
+  /* --emit-m6 min_match align threads in out: method 6, the rest default */
+  if (argc == 7 && strcmp(argv[1], "--emit-m6") == 0) {
+    size_t n = 0, zn = 0;
+    unsigned char *d = read_file(argv[5], &n);
+    osrep_options o;
+    void *z = NULL;
+    int rc;
+    if (!d) { fprintf(stderr, "test_lib: cannot read %s\n", argv[5]); return 1; }
+    osrep_options_default(&o);
+    o.method = 6;
+    if (atoi(argv[2])) o.min_match = atoi(argv[2]);
+    o.align = atoi(argv[3]);
+    o.threads = atoi(argv[4]);
+    rc = osrep_compress(d, n, &z, &zn, &o);
+    if (rc != OSREP_OK || !write_file(argv[6], z, zn)) {
+      fprintf(stderr, "test_lib: method 6: %s\n", osrep_last_error());
+      return 1;
+    }
+    osrep_free(z);
+    free(d);
+    {
+      char name[4096];
+      snprintf(name, sizeof name, "%s.file", argv[6]);
+      return osrep_compress_file(argv[5], name, &o) == OSREP_OK ? 0 : 1;
+    }
+  }
   if (argc == 4 && strcmp(argv[1], "--decode") == 0) {
     size_t n = 0, bn = 0;
     unsigned char *d = read_file(argv[2], &n);
@@ -504,16 +555,17 @@ int main(int argc, char **argv) {
   }
 
   check(strncmp(osrep_version(), "OSREP ", 6) == 0, "osrep_version", osrep_version());
+  check(osrep_api_version() == OSREP_API_VERSION, "osrep_api_version", "");
   {
     osrep_options o;
     osrep_options_default(&o);
     check(o.struct_size == sizeof o, "struct_size", "");
-    check(o.method == 3 && o.format == 6, "default method and format", "");
+    check(o.method == 3 && o.format == 0, "default method and format", "");
     check(o.block_size == 8u * 1024 * 1024, "default block size", "");
     check(o.min_match == 4 && o.chain_depth == 16 && o.stride == 1,
           "default match options", "");
     check(o.digest == 1, "default digest", "");
-    check(o.reserved[0] == 0 && o.reserved[7] == 0, "reserved is zero", "");
+    check(o.align == 0 && o.reserved[0] == 0 && o.reserved[6] == 0, "reserved is zero", "");
   }
 
   roundtrip(NULL, 0, "empty");

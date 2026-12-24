@@ -197,7 +197,7 @@ prints nothing when the archive is good; the exit code tells.
 Prints one `key=value` per line on stdout after a first line, with no paths:
 
 ```
-OSREP v6
+OSREP v7
 blocks=N
 max_match=N
 original_size=N
@@ -208,8 +208,8 @@ hash_id=N
 hash_size=N
 ```
 
-- The first line is `OSREP v6` for v7 archives too, so it does not tell the
-  format.
+- The first line has the format of the archive, `OSREP v6` or `OSREP v7`. Up
+  to 0.1.3 it was always `OSREP v6`.
 - `max_match` is the header field where OSREP writes its block size.
 - `restored_size` appears only in archives with a dup meta. It is the size of
   the input, and `original_size` is then that of the deduplicated body.
@@ -246,5 +246,5 @@ Every 0.x release is a pre-release; the first stable one is 1.0.0.
   of 2 GiB or more with these methods (exit 3).
 - **`--verify` does not rebuild the data**: `-d` can still refuse an archive
   that it accepts.
-- **`-l`, `-c` and `-a` of 4 GiB or more** are silently reduced modulo 2^32.
-- **A directory as the input** gives "No such file or directory" (exit 3).
+- **`-l`, `-c` and `-a`** go up to 2147483647; more is error 2.
+- **The input is one file.** A directory is refused (exit 3).

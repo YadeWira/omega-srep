@@ -42,16 +42,15 @@ fecha y versión en `docs/scoreboard.md`.
   reservar memoria y el trabajo está acotado (`tests/hostile.sh`,
   `tests/fuzz_v6.sh`).
 - **CI** (0.1.3): Linux x86_64, x86 y ARM64, y Windows x64 y x86.
+- **Después de 0.1.3:** método 6 en la API de C (API 3), salidas de la librería
+  sin archivos a medias, `-i` con el formato real, y pruebas automáticas de
+  más de 4 GiB (`tests/big_2gib.sh`).
 - **OREP:** producto aparte, con sus propias versiones (`docs/orep.md`).
 
 ## Falta para la 1.0.0
 
 - El formato v8, si Wira aprueba el diseño. Los lectores siguen leyendo v6 y
   v7.
-- Que `-i` muestre el formato real.
-- Cerrar los huecos de la ABI de C (`docs/osrep-library.md` §2).
-- Una prueba automática con archivos de más de 4 GiB (`tests/big_2gib.sh`
-  llega a 2 GiB; `tests/osrep_m6_big.sh` es manual).
 - Volver a medir: `docs/benchmarks.md` y `docs/vs.md` son del 2026-11-10 y
   2026-11-11, anteriores a `-m6`.
 

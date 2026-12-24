@@ -622,6 +622,13 @@ begin
   Result.Position := 0;
 end;
 
+procedure RefuseDirectory(const Name: string);
+begin
+  if DirectoryExists(Name) then
+    raise EOsrepError.Create(3, Name + ' is a directory; osrep takes one ' +
+      'file (put the directory in a tar first)');
+end;
+
 function TOsrepCli.OpenArchiveReader(const Name: string;
   out StdinStream: TStream): TArchiveReader;
 begin
@@ -637,7 +644,10 @@ begin
     end;
   end
   else
+  begin
+    RefuseDirectory(Name);
     Result := TArchiveReader.Create(Name);
+  end;
   Result.MemLimit := DecMemLimit;
   Result.TempDir := TempDir;
 end;
@@ -790,6 +800,7 @@ end;
 
 procedure TOsrepCli.RunInfo;
 var
+  Version: Byte;
   Reader: TArchiveReader;
   Info: TArchiveInfo;
   StdinStream: TStream;
@@ -799,11 +810,12 @@ begin
   Reader := OpenArchiveReader(PosArgs[0], StdinStream);
   try
     Reader.ReadInfo(Info);
+    Version := Reader.Header.Version;
   finally
     Reader.Free;
     StdinStream.Free;
   end;
-  Say('OSREP v6');
+  Say('OSREP v' + IntToStr(Version));
   Say('blocks=' + IntToStr(Info.BlockCount));
   Say('max_match=' + IntToStr(Info.MaxMatch));
   Say('original_size=' + IntToStr(Info.OriginalSize));
@@ -903,7 +915,10 @@ begin
      SameExistingFile(PosArgs[0], OutName) then
     CmdError('the output is the input file itself: ' + OutName);
   if PosArgs[0] <> '-' then
+  begin
+    RefuseDirectory(PosArgs[0]);
     Snap0 := SnapFile(PosArgs[0]);
+  end;
 
   if DupMode then
   begin
@@ -1118,7 +1133,8 @@ begin
     end
     else if (Copy(A, 1, 2) = '-l') and NumberAfter(A, 3) then
     begin
-      if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) then
+      if not ParseSize(Copy(A, 3, MaxInt), N) or (N = 0) or
+         (N > High(LongInt)) then
         CmdError('invalid -l minimum match: ' + A);
       if N < 4 then
         N := 4;
@@ -1127,7 +1143,8 @@ begin
     end
     else if (Copy(A, 1, 2) = '-c') and NumberAfter(A, 3) then
     begin
-      if not ParseNumber(Copy(A, 3, MaxInt), N) or (N = 0) then
+      if not ParseNumber(Copy(A, 3, MaxInt), N) or (N = 0) or
+         (N > High(LongInt)) then
         CmdError('invalid -c stride: ' + A);
       EncOptions.Stride := LongWord(N);
       EncOptionsUsed := True;
@@ -1138,7 +1155,7 @@ begin
       P := Pos('/', Rest);
       if P > 0 then
         Rest := Copy(Rest, 1, P - 1);
-      if not ParseNumber(Rest, N) or (N = 0) then
+      if not ParseNumber(Rest, N) or (N = 0) or (N > High(LongInt)) then
         CmdError('invalid -a chain depth: ' + A);
       EncOptions.ChainDepth := LongWord(N);
       EncOptionsUsed := True;

@@ -39,7 +39,8 @@ type
     chain_depth: LongInt;
     stride: LongInt;
     digest: LongInt;
-    reserved: array[0..7] of LongWord;
+    align: LongInt;
+    reserved: array[0..6] of LongWord;
   end;
   {$packrecords default}
   POsrepCOptions = ^TOsrepCOptions;
@@ -154,9 +155,10 @@ begin
     if p^.reserved[I] <> 0 then
       raise EOsrepApiError.Create(OsrepEArg,
         'osrep_options.reserved must be zero');
-  if (p^.min_match < 0) or (p^.chain_depth < 0) or (p^.stride < 0) then
+  if (p^.min_match < 0) or (p^.chain_depth < 0) or (p^.stride < 0) or
+     (p^.align < 0) then
     raise EOsrepApiError.Create(OsrepEArg,
-      'min_match, chain_depth and stride must not be negative');
+      'min_match, chain_depth, stride and align must not be negative');
   Result := DefaultOsrepOptions;
   Result.Method := p^.method;
   Result.Format := p^.format;
@@ -169,6 +171,7 @@ begin
   Result.ChainDepth := LongWord(p^.chain_depth);
   Result.Stride := LongWord(p^.stride);
   Result.Digest := p^.digest;
+  Result.Align := LongWord(p^.align);
 end;
 
 procedure osrep_options_default(o: POsrepCOptions); cdecl;
@@ -181,7 +184,7 @@ begin
   D := DefaultOsrepOptions;
   o^.struct_size := SizeOf(TOsrepCOptions);
   o^.method := D.Method;
-  o^.format := D.Format;
+  o^.format := 0;
   o^.dedup := D.Dedup;
   o^.threads := D.Threads;
   o^.seed := D.Seed;
@@ -196,6 +199,11 @@ end;
 function osrep_version: PChar; cdecl;
 begin
   Result := VERSION_TEXT;
+end;
+
+function osrep_api_version: LongInt; cdecl;
+begin
+  Result := OsrepApiVersion;
 end;
 
 function osrep_last_error: PChar; cdecl;
@@ -376,7 +384,8 @@ begin
 end;
 
 exports
-  osrep_options_default, osrep_version, osrep_last_error,
+  osrep_options_default, osrep_version, osrep_api_version,
+  osrep_last_error,
   osrep_compress name 'osrep_compress',
   osrep_decompress name 'osrep_decompress',
   osrep_free name 'osrep_free',

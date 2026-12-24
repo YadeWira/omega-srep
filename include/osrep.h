@@ -3,8 +3,8 @@
    OSREP is an LZ77 preprocessor: the .osr stream holds matches and
    literals, not entropy-coded data, and a backend (zpaq-std, an archiver)
    does the final compression. osrep_compress*() write the v6 format
-   (spec/format-v6.md); osrep_decompress*() read v6 and v7 (spec/format-v7.md,
-   what `osrep -m6` writes). The library does not add a container of its own.
+   (spec/format-v6.md), or v7 (spec/format-v7.md) with method 6, the command
+   line's default; osrep_decompress*() read both. The library does not add a container of its own.
 
    Two functions are enough for the common case:
 
@@ -37,7 +37,8 @@ extern "C" {
 #define OSREP_CALL
 #endif
 
-#define OSREP_API_VERSION 2   /* 2: osrep_run() */
+#define OSREP_API_VERSION 3   /* 2: osrep_run(); 3: method 6, align,
+                                 osrep_api_version() */
 
 enum {
   OSREP_OK = 0,
@@ -58,8 +59,9 @@ enum {
 
 typedef struct osrep_options {
   uint32_t struct_size;   /* sizeof(osrep_options), or 0 */
-  int32_t  method;        /* 0 = default, 1..5 = -m1..-m5 */
-  int32_t  format;        /* 0 = default, 6 = v6 */
+  int32_t  method;        /* 0 = default (3), 1..6 = -m1..-m6 */
+  int32_t  format;        /* 0 = the method's own: v7 for method 6, v6 for
+                             the others */
   int32_t  dedup;         /* 0 = off, 1 = -dup (CDC + DUPR meta); ignored
                              when decoding (the flag in the archive decides) */
   int32_t  threads;       /* 0 = auto, 1 = one; the stream is the same
@@ -70,17 +72,23 @@ typedef struct osrep_options {
   uint64_t max_output;    /* decompress: 0 = no extra cap; checked before
                              the output is allocated and while a -dup
                              archive is restored */
-  int32_t  min_match;     /* 0 = 4 */
+  int32_t  min_match;     /* 0 = 4. Method 6: 32 or more; less, and so the
+                             default 4 too, means 512 */
   int32_t  chain_depth;   /* 0 = 16 */
   int32_t  stride;        /* 0 = 1 */
   int32_t  digest;        /* -1 = default (VHASH-128), 0 = none (-hash-) */
-  uint32_t reserved[8];   /* must be zero */
+  int32_t  align;         /* method 6 (--align): 0 = 16, up to 4096; 1 in
+                             front of zpaq -m1. API 3; it was reserved[0] */
+  uint32_t reserved[7];   /* must be zero */
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 
 /* "OSREP 0.1.3" */
 const char *OSREP_CALL osrep_version(void);
+
+/* The OSREP_API_VERSION the library was built with (since API 3). */
+int OSREP_CALL osrep_api_version(void);
 
 /* The last error on this thread; "" after a successful call. */
 const char *OSREP_CALL osrep_last_error(void);
@@ -99,8 +107,9 @@ int OSREP_CALL osrep_decompress(const void *in, size_t in_size,
                                 void **out, size_t *out_size,
                                 const osrep_options *o);
 
-/* A file -> a .osr file, and back. Paths are UTF-8 on every platform. The
-   output is created/truncated; on failure it may be partial. */
+/* A file -> a .osr file, and back. Paths are UTF-8 on every platform. An
+   existing output is replaced only when the new one is complete; a call that
+   fails leaves it as it was, and leaves no partial file. */
 int OSREP_CALL osrep_compress_file(const char *in_path, const char *out_path,
                                    const osrep_options *o);
 int OSREP_CALL osrep_decompress_file(const char *in_path, const char *out_path,

@@ -74,12 +74,13 @@ PAIA son consumidores naturales, aunque sus librerías aún no existan. Los
 El header normativo es `include/osrep.h`; esto es lo que exporta la librería
 en 0.1.3, además de `osrep_run` (§2.1) y las seis funciones de 7-Zip.
 
-**Formatos:** `osrep_compress*` escribe v6 (métodos 1 a 5) y no puede usar
-`-m6`. `osrep_decompress*` lee v6 y v7. Para escribir v7 desde C se usa
-`osrep_run`.
+**Formatos:** `osrep_compress*` escribe v6 con los métodos 1 a 5 y v7 con el
+6, el default de la CLI (desde la API 3, después de 0.1.3).
+`osrep_decompress*` lee los dos.
 
 ```c
-#define OSREP_API_VERSION 2   /* 2: osrep_run() */
+#define OSREP_API_VERSION 3   /* 2: osrep_run(); 3: método 6, align,
+                                 osrep_api_version() */
 
 enum {
     OSREP_OK = 0,
@@ -87,31 +88,36 @@ enum {
     OSREP_E_MEMORY = 2,      /* sin memoria, o sobre max_output */
     OSREP_E_IO = 3,          /* falló una lectura/escritura */
     OSREP_E_ARG = 4,         /* puntero nulo u opción inválida */
-    OSREP_E_VERSION = 5,     /* magic OSR6 con versión mayor que 6 */
+    OSREP_E_VERSION = 5,     /* escrito por un OSREP más nuevo */
     OSREP_E_NOT_TAKEN = 6,   /* reservado: OSREP toma cualquier byte */
-    OSREP_E_UNSUPPORTED = 7  /* opción o método no implementado */
+    OSREP_E_UNSUPPORTED = 7  /* opción, método o digest no
+                                implementado */
 };
 
 typedef struct osrep_options {
     uint32_t struct_size;   /* sizeof(osrep_options), o 0 */
-    int32_t  method;        /* 0 = default (-m3), 1..5 = -m1..-m5 */
-    int32_t  format;        /* 0 = default, 6 = v6 */
+    int32_t  method;        /* 0 = default (-m3), 1..6 = -m1..-m6 */
+    int32_t  format;        /* 0 = el del método: v7 con 6, v6 con el resto */
     int32_t  dedup;         /* 0 = off, 1 = -dup */
     int32_t  threads;       /* hilos del encoder: 0 = uno por CPU, hasta 8;
                                osrep_options_default pone 1 */
     uint64_t seed;          /* 0 = default determinista; si no, esa semilla */
     uint64_t block_size;    /* 0 = 8 MiB */
     uint64_t max_output;    /* descompresión: 0 = sin tope extra */
-    int32_t  min_match;     /* 0 = 4 */
+    int32_t  min_match;     /* 0 = 4; método 6: menos de 32 (también el
+                               default, 4) es 512 */
     int32_t  chain_depth;   /* 0 = 16 */
     int32_t  stride;        /* 0 = 1 */
     int32_t  digest;        /* -1 = default, 0 = ninguno (-hash-),
                                1 = VHASH-128 */
-    uint32_t reserved[8];   /* debe ir en cero */
+    int32_t  align;         /* método 6: 0 = 16, hasta 4096 (API 3; antes
+                               era reserved[0]) */
+    uint32_t reserved[7];   /* debe ir en cero */
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 const char *OSREP_CALL osrep_version(void);       /* "OSREP 0.1.3" */
+int OSREP_CALL osrep_api_version(void);           /* desde la API 3 */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
 int OSREP_CALL osrep_compress(const void *in, size_t in_size,
@@ -150,16 +156,15 @@ funciones de memoria. Sin hacer (plan de L1): `osrep_compress_bound`,
   dedup o los métodos 1 y 2 desde ese tamaño, daban un archivo malo con
   `OSREP_OK`. Desde 0.1.2 funcionan.
 - La misma ruta de entrada y de salida da `OSREP_E_IO` (desde 0.1.2).
-- Si `osrep_compress_file` u `osrep_decompress_file` fallan, puede quedar una
-  salida a medias. (`osrep_run` sí la borra.)
+- `osrep_compress_file` y `osrep_decompress_file` reemplazan una salida que ya
+  existe solo cuando la nueva está completa; si fallan, no dejan nada a medias
+  (desde la API 3).
 - Los tamaños del archivo se comprueban antes de reservar memoria, pero un
   archivo válido y muy chico puede expandirse a varios GB: con datos que no son
   de confianza conviene poner `max_output`. No hay un límite de memoria como
   `-M`.
 - Un formato futuro (`OSR8`) da `OSREP_E_VERSION`; un digest no implementado,
   `OSREP_E_UNSUPPORTED`.
-- La versión de la API solo se conoce al compilar (`OSREP_API_VERSION`); no
-  hay función que la dé.
 
 ### 2.0 Modo fragmentador/dedup (plan, no está en la librería)
 

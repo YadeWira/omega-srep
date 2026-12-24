@@ -54,6 +54,7 @@ type
     FHeader: TArchiveHeader;
     FFooter: TArchiveFooter;
     FSeed: TBytes;
+    FVhash: TVhashContext;   { FSeed's key schedule, set at the first block }
     FDataEnd: Int64;
     FBlocksCrc: LongWord;
     FSumOrig: QWord;
@@ -131,7 +132,8 @@ const
     bytes per match buy the work of a whole block each. }
   OsrepMaxMatchFactor = 4;
 
-function VerifyBlockDigest(HashId: Byte; const Seed, Data: TBytes;
+function VerifyBlockDigest(var Ctx: TVhashContext; HashId: Byte;
+  const Seed, Data: TBytes;
   Start: QWord; Len: LongWord; const Expected: TBytes): Boolean;
 var
   Tag: TBytes;
@@ -145,7 +147,7 @@ begin
   if (HashId <> OsrepHashIdVhash) or (Length(Seed) <> OsrepSeedSizeVhash) or
      (Length(Expected) <> OsrepHashSizeVhash) then
     Exit(False);
-  if not Vhash128(Seed, Data, SizeUInt(Start), SizeUInt(Len), Tag) then
+  if not Vhash128Keyed(Ctx, Seed, Data, SizeUInt(Start), SizeUInt(Len), Tag) then
     Exit(False);
   if Length(Tag) <> Length(Expected) then
     Exit(False);
@@ -1030,12 +1032,12 @@ begin
         SetLength(Tmp, MemLen(BH.OrigSize));
         if BH.OrigSize > 0 then
           Move(BlkP[0], Tmp[0], BH.OrigSize);
-        if not VerifyBlockDigest(FHeader.HashId, FSeed, Tmp, 0,
+        if not VerifyBlockDigest(FVhash, FHeader.HashId, FSeed, Tmp, 0,
           BH.OrigSize, Digest) then
           DataError(Format('block %d: digest mismatch', [I]));
         Tmp := nil;
       end
-      else if (Target = nil) and not VerifyBlockDigest(FHeader.HashId, FSeed,
+      else if (Target = nil) and not VerifyBlockDigest(FVhash, FHeader.HashId, FSeed,
         Blk, 0, BH.OrigSize, Digest) then
         DataError(Format('block %d: digest mismatch', [I]));
       if (BH.OrigSize > 0) and (Target = nil) then
@@ -1667,7 +1669,7 @@ var
     SetLength(Digest, FHeader.HashSize);
     if FHeader.HashSize > 0 then
       Move(Payload[0], Digest[0], FHeader.HashSize);
-    if not VerifyBlockDigest(FHeader.HashId, FSeed, OutBytes, 0, BH.OrigSize,
+    if not VerifyBlockDigest(FVhash, FHeader.HashId, FSeed, OutBytes, 0, BH.OrigSize,
       Digest) then
       DataError(Format('block %d: digest mismatch', [I]));
 
@@ -1961,7 +1963,7 @@ begin
       SetLength(Digest, FHeader.HashSize);
       if FHeader.HashSize > 0 then
         Move(Payload[0], Digest[0], FHeader.HashSize);
-      if not VerifyBlockDigest(FHeader.HashId, FSeed, Win,
+      if not VerifyBlockDigest(FVhash, FHeader.HashId, FSeed, Win,
         WinLen, BH.OrigSize, Digest) then
         DataError(Format('block %d: digest mismatch', [I]));
 

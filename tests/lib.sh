@@ -27,7 +27,8 @@ SO="$LIB/libosrep.so"
 [ -f "$SO" ] || fail "libosrep.so was not produced"
 for sym in osrep_version osrep_options_default osrep_last_error \
            osrep_compress osrep_decompress osrep_free \
-           osrep_compress_file osrep_decompress_file; do
+           osrep_compress_file osrep_decompress_file \
+           osrep_api_version; do
   nm -D --defined-only "$SO" | awk '{print $3}' | grep -qx "$sym" || \
     fail "missing exported symbol: $sym"
 done
@@ -94,6 +95,20 @@ f="$CORPUS/mixed.bin"
 "$TMP/test_lib" --emit-opt 7 1048576 64 32 16 "$f" "$TMP/lib-opts.osr" || \
   fail "library encode with options"
 cmp "$TMP/cli-opts.osr" "$TMP/lib-opts.osr" || fail "option .osr differs"
+
+echo "== method 6 == the CLI's -m6 (v7) =="
+for name in text mixed zeros random tiny; do
+  f="$CORPUS/$name.bin"
+  for o in "0 0 1:-m6" "64 1 1:-m6 -l64 --align=1" "0 0 4:-m6 -t4"; do
+    # shellcheck disable=SC2086
+    "$CLI" ${o#*:} "$f" "$TMP/cli6.osr" || fail "CLI ${o#*:} $name"
+    # shellcheck disable=SC2086
+    "$TMP/test_lib" --emit-m6 ${o%%:*} "$f" "$TMP/lib6.osr" || \
+      fail "library method 6 $name $o"
+    cmp "$TMP/cli6.osr" "$TMP/lib6.osr" || fail "method 6 differs: $name $o"
+    cmp "$TMP/cli6.osr" "$TMP/lib6.osr.file" || fail "method 6 file: $name $o"
+  done
+done
 
 echo "== the library reads v7 (-m6, the CLI default) =="
 for name in text mixed zeros tiny; do
