@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Inputs over 2^32 bytes with -m6 and -m3, and around 2^31 bytes through the methods that hold the input in memory
+# Inputs over 2^32 bytes with -m6 and -m3, v6 blocks of 2^32 - 1, and around 2^31 bytes through the methods that hold the input in memory
 # (-m1, -m2, -dup) and the in-memory library calls: up to 0.1.1 they wrote an
 # empty or zero-filled archive with exit code 0.  Needs about 5 GB of disk in
-# TMPDIR and 5 GB of memory; run it separately (about two minutes).
+# TMPDIR and 5 GB of memory; run it separately (about five minutes).
 #   tests/big_2gib.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -57,4 +57,24 @@ for o in "-m6" "-m3"; do
 done
 "$T/osrep" -m6 "$T/in" "$T/a.osr"
 [ "$(wc -c < "$T/a.osr")" -lt 26000000 ] || fail "-m6: the repeat past 4 GiB was not found"
+rm -f "$T/in" "$T/a.osr"
+
+# v6 blocks of the largest size, 2^32 - 1 (format-v6.md 2.2), made by hand:
+# one with a match, and one that the block before it fills
+python3 - "$ROOT/tests" "$T" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from hostile import rec, v6
+n = (1 << 32) - 1
+open(sys.argv[2] + '/one.osr', 'wb').write(v6(n, [(n, rec(0, n - 2, 1), b'xy')]))
+open(sys.argv[2] + '/two.osr', 'wb').write(v6(n + 1, [(1, rec(0, n - 1, 1), b'x'), (n, b'', b'y')]))
+PY
+xs() { python3 -c 'import sys
+b = b"x" * (1 << 20)
+for i in range(4095): sys.stdout.buffer.write(b)
+sys.stdout.buffer.write(b[:(1 << 20) - 2 + int(sys.argv[1])] + b"y")' "$1"; }
+for a in one:0 two:1; do
+  "$T/osrep" -d "$T/${a%:*}.osr" - | cmp - <(xs "${a#*:}") || fail "4 GiB - 1 block (${a%:*})"
+  echo "  4 GiB - 1 block (${a%:*}) ok"
+done
 echo "big_2gib: all checks passed"

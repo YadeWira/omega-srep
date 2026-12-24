@@ -20,7 +20,8 @@ fecha y versión en `docs/scoreboard.md`.
 
 ## Hecho (0.2.0)
 
-- **Formatos:** v6 (`-m0`..`-m5`, `-dup`) y v7 (`-m6`, congelado en 0.0.15).
+- **Formatos:** v6 (`-m0`..`-m5`, `-dup`, congelado el 2026-12-24) y v7 (`-m6`,
+  congelado en 0.0.15).
   Se leen los dos, y también los v6 de los fixtures de Omega SREP 3.0.0.
 - **Métodos:** `-m0`..`-m6`, `-dup`. El default de la CLI es `-m6` desde
   0.0.15.
@@ -51,7 +52,6 @@ fecha y versión en `docs/scoreboard.md`.
 ## Falta para la 1.0.0
 
 - Que PArc, ytool y loly prueben la 0.2.0 (API 3 y `--for`).
-- Los puntos abiertos de `spec/format-v6.md` §8.
 
 ## Decisiones de Wira (2026-12-24)
 

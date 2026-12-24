@@ -38,4 +38,12 @@ echo "== hostile archives =="
 ulimit -f 200000
 python3 "$ROOT/tests/hostile.py" "$B/osrep" "$B/fuzz_v6_lib" "$TMP/work" || \
   fail "hostile archives"
+echo "== overlapping matches, literal blocks with records =="
+for seed in 1 2 3 4; do
+  python3 "$ROOT/tests/v6_rules.py" "$B/osrep" "$B/fuzz_v6_lib" "$TMP/work" 300 $seed &
+  pids[seed]=$!
+done
+for seed in 1 2 3 4; do
+  wait "${pids[seed]}" || fail "v6 rules, seed $seed"
+done
 echo "hostile: all checks passed"

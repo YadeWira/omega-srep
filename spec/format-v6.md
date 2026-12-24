@@ -12,9 +12,10 @@ Every reader in OSREP reads both, except the embeddable `-m6` unit
 (`osrep_m6.pas`), which reads v7 only. v7 takes the header, the seed, the
 footer, the CRC and the digests from this file.
 
-**Freeze status:** v7 is frozen. v6 is not declared frozen yet; that is a
-pending decision of the project owner. The pinned archives in
-`tests/fixtures/v6/` and `tests/fixtures/v6-new/` must keep decoding.
+**Frozen on 2026-12-24**, as v7 is since 0.0.15. The layout and the meaning of
+a v6 archive do not change any more: a change needs a new magic. Every 1.x
+release reads v6. The pinned archives in `tests/fixtures/v6/` and
+`tests/fixtures/v6-new/` must keep decoding.
 
 Section numbers are stable: the source code refers to them.
 
@@ -69,7 +70,7 @@ header_crc     u32   CRC-32C of the 24 bytes before it
 ```
 literal_bytes  u32
 origsize       u32   bytes this block adds to the output
-statsize       u32   bytes of match records
+statsize       u32   bytes of match records; 0 = no records
 block_crc      u32   CRC-32C of the payload: everything below
 digest         hash_size bytes      §2.6
 records        statsize bytes       §2.7
@@ -78,6 +79,19 @@ literals       literal_bytes bytes
 
 `block_crc` covers exactly the bytes stored in the archive, not the
 reconstructed data, so damage is found without decoding.
+
+`origsize` is at most 4 GiB - 1, the largest `u32`, and has no lower limit. A
+reader takes any value; it may refuse a block for lack of memory, but not as
+corrupt.
+
+`literal_bytes` and `statsize` do not depend on each other. Three cases look
+odd and are valid:
+
+- `literal_bytes == origsize` and `statsize == 0`: a stored block;
+- `literal_bytes == origsize` and `statsize != 0`: no match writes in this
+  block, and its records feed later blocks (§2.7);
+- `literal_bytes < origsize` and `statsize == 0`: records of earlier blocks
+  write in this one.
 
 `block_start`, used below, is the sum of the `origsize` of the blocks before.
 
@@ -132,12 +146,12 @@ a difference.
 
 | `hash_id` | algorithm | `hash_size` | `seed_size` | OSREP |
 |---:|---|---:|---:|---|
-| 0 | MD5 | 16 | 0 | not implemented |
+| 0 | MD5 | 16 | 0 | reserved |
 | 1 | none | 0 | 0 | writes (`-hash-`) and reads |
-| 2 | SHA-1 | 20 | 0 | not implemented |
-| 3 | SHA-512 | 64 | 0 | not implemented |
+| 2 | SHA-1 | 20 | 0 | reserved |
+| 3 | SHA-512 | 64 | 0 | reserved |
 | 4 | VHASH-128 | 16 | 32 | writes (default) and reads |
-| 5 | SipHash-2-4 | 8 | 16 | not implemented |
+| 5 | SipHash-2-4 | 8 | 16 | reserved |
 
 - `hash_size` 0 means "no digest": there are no digest bytes and no seed, and
   `hash_id` is ignored. OSREP writes `hash_id` 1.
@@ -145,9 +159,10 @@ a difference.
   otherwise the archive is corrupt.
 - The seed follows the header. Its size comes from this table; it is not
   stored.
-- "Not implemented": `-d` and `--verify` stop with "digest type not
-  supported" (exit 4; `OSREP_E_UNSUPPORTED` in the library). `-i` still
-  shows the archive.
+- "Reserved": the number is taken and has these sizes, but an encoder must not
+  write it, and a reader does not have to implement it. OSREP does not: `-d`
+  and `--verify` stop with "digest type not supported" (exit 4;
+  `OSREP_E_UNSUPPORTED` in the library). `-i` still shows the archive.
 
 `hash_id` 4 is **VHASH-128 without a nonce**, from the public VMAC
 implementation (Ted Krovetz, Wei Dai), not the complete VMAC: `vmac()` adds a
@@ -195,8 +210,14 @@ A match copies `length` bytes from `source` to `destination`.
 - Each block's literals fill, in order, the bytes of
   `[block_start, block_start + origsize)` that no match covers. They must be
   consumed exactly.
-- For the whole archive, `sum(length) + sum(literal_bytes) = original_size`.
-  This does not hold for each block when matches cross blocks.
+- **Overlapping destinations.** An encoder must not write two matches that
+  write the same byte. A reader accepts them, up to the limit in §3, and
+  gives each output byte `p`, in increasing order, one value: if any match
+  covers `p`, `out[p] = out[p - distance]` with the `distance` of the one with
+  the highest `destination` (the last record of the archive among equals);
+  otherwise the next literal.
+- Without overlaps, `sum(length) + sum(literal_bytes) = original_size` for the
+  whole archive. This does not hold for each block when matches cross blocks.
 - `sum(skip)` is not a count of literals.
 
 `payload.md` has the decoding steps and a worked example.
@@ -235,8 +256,7 @@ A reader rejects an archive when any of these holds:
 - `original_size` or `stat_size` is not the sum of the blocks' values;
 - the dup flag and the footer's meta fields do not agree, or the meta does
   not end at the footer;
-- `literal_bytes == origsize` in a block with `statsize != 0` (not enforced,
-  see §8);
+- `literal_bytes > origsize` in a block;
 - a varint is longer than 64 bits or passes the end of the records, or a
   record breaks a rule of §2.7;
 - literals are missing or left over in a block;
@@ -251,10 +271,9 @@ A varint that is not minimal (`80 00` for 0) is accepted.
 before it allocates by them: the `origsize` values must add up to
 `original_size`, and the literals plus the match lengths must be enough to
 cover it. The match lengths of the whole archive may add up to at most 4 times
-`original_size`. In a well-formed archive they add up to at most once (§2.7);
-the margin is there because readers have always accepted overlapping
-destinations. Without a limit, a record of a few bytes can cost the work of a
-whole block. `tests/hostile.sh` and `tests/fuzz_v6.sh` test these rules.
+`original_size`. Without overlapping destinations they add up to at most once
+(§2.7). Without a limit, a record of a few bytes can cost the work of a
+whole block. `tests/hostile.sh` and `tests/fuzz_v6.sh` test these limits.
 
 Magic `OSR8` or `OSR9` means a newer OSREP wrote the archive, not that it is
 damaged.
@@ -290,7 +309,8 @@ There is no obligation to reproduce the bytes of any other program.
 
 ## 6. How the decoder works (not part of the format)
 
-- When every match stays inside its block, blocks are decoded one by one.
+- When every match stays inside its block and none overlap, blocks are decoded
+  one by one.
 - Otherwise the output is produced in order through a window that keeps only
   the bytes that pending matches still read. Its size depends on the
   distances in the archive.
@@ -306,17 +326,19 @@ There is no obligation to reproduce the bytes of any other program.
 - `tests/v6_encode.sh`: round trips, and the four archives of
   `tests/fixtures/v6-new/` (written by OSREP).
 - `tests/decode_blockwise.sh`: both decoding paths.
+- `tests/v6_rules.py`, run by `tests/hostile.sh`: overlapping destinations and
+  all-literal blocks with records, against a decoder written from §2.7.
+- `tests/big_2gib.sh`: blocks of 4 GiB - 1.
 
-## 8. Open points
+## 8. Decisions made at the freeze
 
-Places where this text and the program do not agree, or where the text does
-not decide. They need a decision before v6 is declared frozen.
+These points were open until 2026-12-24. No archive that OSREP writes was
+affected.
 
-1. **Digests 0, 2, 3 and 5** are in the table but not implemented.
-2. **`literal_bytes == origsize` with `statsize != 0`** is corrupt by §3, but
-   the reader accepts it. With Future-LZ such a block can make sense: all of
-   it is literal, and its records feed later blocks.
-3. **Overlapping destinations** break the sum in §2.7, but the reader accepts
-   them up to the limit in §3; the match with the higher destination wins.
-4. **Block size.** `origsize` allows up to 4 GiB - 1, and the reader takes it
-   (since 0.1.2). The format sets no lower limit for a reader.
+1. **Digests 0, 2, 3 and 5** are reserved (§2.6).
+2. **All-literal blocks with records** are valid (§2.2). The text called them
+   corrupt; the reader always took them.
+3. **Overlapping destinations** have one meaning (§2.7). Up to 0.2.0 the reader
+   had two: when every match stayed in its block, a match that read its own
+   output could miss the bytes that another one wrote over it.
+4. **Block size**: up to 4 GiB - 1, with no lower limit (§2.2).

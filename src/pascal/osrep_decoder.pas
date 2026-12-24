@@ -125,10 +125,9 @@ const
     of keeping the whole body in RAM. }
   OsrepDupBodyMemoryLimit = QWord(32) * 1024 * 1024;
 
-  { v6: the match lengths may add up to this many times original_size.  The
-    matches of an archive do not overlap (spec/format-v6.md 2.7: lengths +
-    literals = original_size), but the readers have always taken overlapping
-    ones, so they get some room instead of an error; without a limit, a few
+  { v6: the match lengths may add up to this many times original_size.  An
+    encoder must not write matches that overlap, but a reader takes them
+    (spec/format-v6.md 2.7 and 3), so they get some room; without a limit, a few
     bytes per match buy the work of a whole block each. }
   OsrepMaxMatchFactor = 4;
 
@@ -1527,8 +1526,8 @@ end;
 { First pass over the block headers and records, before anything is allocated
   by a size the archive declares.
   Result: can this archive be decoded one block at a time?  True when every
-  match's source and destination stay inside its own block, which is what
-  this encoder writes.  Cross-block archives (legacy Omega SREP) take the
+  match's source and destination stay inside its own block and no two
+  destinations overlap, which is what this encoder writes.  Cross-block archives (legacy Omega SREP) take the
   streaming path instead.
   Checks: the blocks add up to original_size, their literals and matches are
   enough to cover it, and the matches do not add up to much more than it
@@ -1540,7 +1539,7 @@ var
   Pos: Int64;
   Buf, Records: TBytes;
   BH: TBlockHeader;
-  PayloadLen, BlockStart, SumLit: QWord;
+  PayloadLen, BlockStart, SumLit, Before: QWord;
   Matches: TBlockMatchArray;
 begin
   Result := True;
@@ -1586,8 +1585,15 @@ begin
       SetLength(Records, MemLen(PayloadLen - GetU32LE(Buf, 0)));
       ReadExact(FStream, Records[0], Length(Records),
         Format('block %d payload', [I]));
+      Before := FMatchBytes;
       if not ParseBlockRecordsInto(BH, Records, BlockStart, False,
         Matches) then
+        Result := False;
+      { overlapping destinations: DecodeBlocks copies whole matches, so one
+        that reads its own output could miss what another wrote over it;
+        the streaming path resolves them byte by byte (format-v6.md 2.7) }
+      if FMatchBytes - Before <>
+         QWord(BH.OrigSize) - QWord(GetU32LE(Buf, 0)) then
         Result := False;
     end;
     Inc(Pos, Int64(PayloadLen));
@@ -1649,7 +1655,8 @@ var
     if LitPos <> SizeInt(BH.LiteralBytes) then
       DataError(Format('block %d: literal bytes left over at the end of a block', [I]));
 
-    { Copy in destination order so overlapping matches see final bytes. }
+    { in destination order, so that every source is final; the matches do
+      not overlap here (ScanBlockLocality) }
     SortBlockMatches(Matches);
     for J := 0 to High(Matches) do
     begin

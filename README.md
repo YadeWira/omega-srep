@@ -41,8 +41,8 @@ tar c dir | osrep - - | xz > dir.tar.osr.xz
   - `-m1`, `-m2`, `-dup`: remove duplicate chunks, cut by content.
   - `-m0`: store.
 - **Formats:** two of its own. `-m6` writes **v7** (`OSR7`, frozen since
-  0.0.15); the other methods write **v6** (`OSR6`). `osrep` and `libosrep`
-  read both. OSREP does not read or write SREP's formats.
+  0.0.15); the other methods write **v6** (`OSR6`, frozen since 2026-12-24).
+  `osrep` and `libosrep` read both. OSREP does not read or write SREP's formats.
 - **Integrity:** a CRC-32C in every part of the archive and a VHASH-128
   digest per block, checked when decoding.
 - **Deterministic:** the same input and options give the same archive, on

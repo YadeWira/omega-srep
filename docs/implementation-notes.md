@@ -148,9 +148,9 @@ el id se ignora; el fixture `text-hashnone-m3.osr` lo cubre.
   bloques; `stat_size` = suma de `statsize`.
 - Bloques: header de 16 bytes, `block_crc` sobre `digest || records ||
   literales` tal como están en disco. `--verify` no descomprime.
-- `literal_bytes == origsize` y `statsize != 0`: la spec dice corrupto, pero
-  el lector lo acepta (pasa por el decoder de ventana). Punto abierto en
-  `format-v6.md` §8.
+- `literal_bytes == origsize` y `statsize != 0` es válido: sus registros
+  alimentan bloques posteriores. Pasa por el decoder de ventana, igual que los
+  destinos solapados (`format-v6.md` §2.7 y §8).
 - `statsize == 0` con `literal_bytes < origsize` es válido si matches de
   bloques anteriores cubren el resto.
 - Multi-bloque: `block_start` es la suma de los `origsize` anteriores. El
@@ -284,8 +284,8 @@ cerrados en la spec. Quedan:
 2. **Métodos no equivalentes a los de SREP.** `-m4`/`-m5` no replican los de
    SREP; `-aN/M` ignora `M`; `-c` es el paso de inserción. La spec no lo
    fija porque el match finder es libre; `spec/cli.md` lo documenta.
-3. **Los demás puntos abiertos** están en `spec/format-v6.md` §8, y los
-   límites conocidos al final de `spec/cli.md`.
+3. **Los límites conocidos** están al final de `spec/cli.md`. v6 quedó congelado
+   el 2026-12-24; sus puntos abiertos se resolvieron en `format-v6.md` §8.
 
 ## 8. Lo que no se hizo
 
