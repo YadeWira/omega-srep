@@ -1,6 +1,6 @@
 # OSREP — rumbo del proyecto
 
-**Revisado el 2026-12-24, con OSREP 0.2.0.** Resume qué está hecho, qué falta
+**Revisado el 2026-12-24, con OSREP 0.2.1.** Resume qué está hecho, qué falta
 para la 1.0.0 y qué tiene que decidir Wira. El plan original del 2026-11-10
 queda resumido al final. Las novedades de cada versión están en
 `docs/release-*.md`.
@@ -18,7 +18,7 @@ Ser mejor que:
 descomprimir, con el mismo corpus y el mismo backend. Los números van con
 fecha y versión en `docs/scoreboard.md`.
 
-## Hecho (0.2.0)
+## Hecho (0.2.1)
 
 - **Formatos:** v6 (`-m0`..`-m5`, `-dup`, congelado el 2026-12-24) y v7 (`-m6`,
   congelado en 0.0.15).
@@ -51,7 +51,7 @@ fecha y versión en `docs/scoreboard.md`.
 
 ## Falta para la 1.0.0
 
-- Que PArc, ytool y loly prueben la 0.2.0 (API 3 y `--for`).
+- Que PArc, ytool y loly prueben la 0.2.1 (API 3, `--for`, ganchos de progreso).
 
 ## Decisiones de Wira (2026-12-24)
 

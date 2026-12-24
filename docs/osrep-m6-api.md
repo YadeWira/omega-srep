@@ -1,7 +1,7 @@
 # API embebible de `-m6` (`osrep_m6.pas`)
 
 **Desde 0.0.16 (2026-11-26).** Para programas que llevan OSREP adentro, como
-PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 0.2.0.
+PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 0.2.1.
 Es `-m6` (formato `.osr` v7, congelado) de memoria a memoria, en una unidad Pascal con los fuentes en C
 que se pueden copiar a otro repo, como `src/orep`. No reemplaza a
 `libosrep` (la librería con ABI de C de `docs/osrep-library.md`): es otra
@@ -57,6 +57,34 @@ OsrepM6ParamsFor(P, obXz);
 P.Window := DictSize;      { el diccionario real de lzma, si no es 64 MiB }
 P.ShortLen := 128;         { menos memoria y menos CPU; ahorra menos }
 ```
+
+## Progreso y cancelación (0.2.1)
+
+En `osrep_format`:
+
+```pascal
+procedure MiProgreso(User: Pointer; Pass, Passes: LongWord; Done, Total: QWord);
+function MiCancelar(User: Pointer): LongInt;   { distinto de 0: cancelar }
+
+OsrepSetHooks(@MiProgreso, @MiCancelar, @MiEstado);   { cualquiera puede ser nil }
+R := OsrepM6Encode(...);        { OSREP_M6_E_CANCELLED = 7 si se canceló }
+OsrepClearHooks;
+```
+
+- Son del hilo que los pone, y se llaman solo en ese hilo, aunque `Threads`
+  sea mayor que 1. No deben lanzar excepciones ni cambian el stream.
+- `-m6` comprime en 3 pasadas (con una entrada muy chica, solo se avisa de la
+  última) y descomprime en 1. En cada pasada `Done` no retrocede y termina en
+  `Total`.
+- Si se cancela, la salida queda a medias: hay que descartarla.
+- También valen para los métodos v6 y para `OsrepRunArgs`, que devuelve 7.
+
+## Ejecutables estáticos en Linux
+
+Con Free Pascal 3.2.2, un ejecutable estático falla ("Access violation") en
+cuanto arranca un hilo: `cthreads` carga la biblioteca de hilos con `dlopen`.
+Compila con **`-dOSREP_NO_THREADS`** (0.2.1): todo corre en el hilo que llama y
+los streams son los mismos (`tests/static_linux.sh`).
 
 ## Memoria
 

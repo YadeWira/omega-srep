@@ -77,7 +77,8 @@ begin
   begin
     InterLockedIncrement(Counter);
     Name := Base + Format('osrep-%d-%x-%d.tmp',
-      [GetProcessID, GetTickCount64 and $FFFFFFFF, Counter]);
+      { not unit Windows' own, which Windows XP does not have }
+      [GetProcessID, SysUtils.GetTickCount64 and $FFFFFFFF, Counter]);
 {$ifdef windows}
     H := CreateFileW(PWideChar(UnicodeString(Name)),
       GENERIC_READ or GENERIC_WRITE, 0, nil, CREATE_NEW,

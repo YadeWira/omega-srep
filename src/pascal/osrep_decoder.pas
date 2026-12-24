@@ -716,6 +716,7 @@ var
   Crc: LongWord;
   MatchesLeft: Boolean;
   K, Run, LitPos, SrcOff, DstOff, L, Chunk, Off: SizeInt;
+  NextStep: Int64;
   BlockEnds: array of QWord;
 
   { the decode below, without the data: the most bytes it holds at once
@@ -951,9 +952,15 @@ begin
         BlkP := nil;
       LitPos := 0;
       K := 0;
+      NextStep := 0;
       while K < SizeInt(BH.OrigSize) do
       begin
         P := BlockStart + QWord(K);
+        if K >= NextStep then
+        begin
+          OsrepStep(1, 1, P, FHeader.OriginalSize);
+          NextStep := K + (1 shl 20);
+        end;
         while It.Valid and (It.Dst + It.Len <= P) do
           It.Next;
         if It.Valid and (It.Dst <= P) then
@@ -1106,6 +1113,7 @@ begin
   if BlocksCrc <> FFooter.BlocksCrc then
     DataError('blocks CRC mismatch');
   FBlocksCrc := BlocksCrc;
+  OsrepStep(1, 1, FHeader.OriginalSize, FHeader.OriginalSize);
 end;
 
 procedure TArchiveReader.ReadMeta(out Meta: TBytes);
@@ -1749,6 +1757,7 @@ begin
     if not ParseBlockRecordsInto(BH, Payload, BlockStart, True, Matches) then
       DataError(Format('block %d: cross-block match after the locality scan',
         [I]));
+    OsrepStep(1, 1, BlockStart, FHeader.OriginalSize);
     DecodeOneBlock;
 
     Inc(BlockStart, QWord(BH.OrigSize));
@@ -1768,6 +1777,7 @@ begin
   if BlocksCrc <> FFooter.BlocksCrc then
     DataError('blocks CRC mismatch');
   FBlocksCrc := BlocksCrc;
+  OsrepStep(1, 1, FHeader.OriginalSize, FHeader.OriginalSize);
 end;
 
 { General Future-LZ decoder: produce the output in position order keeping a
@@ -1889,6 +1899,7 @@ begin
          (BlockStart + QWord(BH.OrigSize) > FMaxOutput) then
         raise EOsrepError.Create(6, 'original size exceeds max_output');
 
+      OsrepStep(1, 1, BlockStart, FHeader.OriginalSize);
       ParseStreamRecords(BH, Payload, BlockStart, Pending);
 
       { Grow the window by exactly this block and produce its bytes. }
@@ -2012,6 +2023,7 @@ begin
     if BlocksCrc <> FFooter.BlocksCrc then
       DataError('blocks CRC mismatch');
     FBlocksCrc := BlocksCrc;
+  OsrepStep(1, 1, FHeader.OriginalSize, FHeader.OriginalSize);
   finally
     SetLength(Win, 0);
   end;

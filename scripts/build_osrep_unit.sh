@@ -95,7 +95,12 @@ buffers). Threads: `TOsrepM6Params.Threads` (default 1: only the calling
 thread; 0: one per CPU, up to 8) speeds up `OsrepM6Encode`; the stream is
 the same for any value. On Unix the program needs `cthreads` first in its
 uses clause; without it the search stays on the calling thread. Decoding
-uses one thread.
+uses one thread. In a static Linux executable the threads of Free Pascal
+crash: compile with `-dOSREP_NO_THREADS`, and everything stays on the calling
+thread.
+
+Progress and cancellation: `OsrepSetHooks` and `OsrepClearHooks`, in
+`osrep_format.pas`.
 
 ## The command line in the program: `osrep_cli.pas`
 

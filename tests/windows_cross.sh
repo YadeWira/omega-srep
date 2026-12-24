@@ -23,6 +23,15 @@ W32="$TMP/win/osrep-windows-x86.exe"
 file "$W64" | grep -q 'PE32+' || fail "not a PE32+ x64 exe"
 file "$W32" | grep -q 'PE32' || fail "not a PE32 x86 exe"
 
+
+# a function that Windows XP does not have keeps the program from starting
+# there, with no message (0xC0000139)
+for f in "$W64" "$W32"; do
+  if x86_64-w64-mingw32-objdump -p "$f" | grep -qw GetTickCount64; then
+    fail "$(basename "$f") imports GetTickCount64 (Vista)"
+  fi
+done
+
 if ! command -v wine >/dev/null 2>&1; then
   echo "wine not found; binaries built, checks skipped"
   exit 0

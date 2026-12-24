@@ -50,7 +50,7 @@ jobs:
           - group: library
             tests: lib lib_7z lib_run
           - group: osrep_m6 API
-            tests: osrep_m6
+            tests: osrep_m6 static_linux
           - group: OREP
             tests: orep
           - group: fragmenter

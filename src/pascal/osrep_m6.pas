@@ -33,6 +33,8 @@ const
   OSREP_M6_E_VERSION = 5;   { a stream this build does not read (v6, or a
                               later version) }
   OSREP_M6_E_INTERNAL = 6;
+  OSREP_M6_E_CANCELLED = 7; { by the cancel hook: OsrepSetHooks, in
+                              osrep_format }
 
   { defaults and limits of TOsrepM6Params }
   OSREP_M6_MINLEN_DEFAULT = 512;
@@ -400,6 +402,7 @@ begin
       2: Result := OSREP_M6_E_ARG;
       3, 4, 5: Result := OSREP_M6_E_DATA;
       6: Result := OSREP_M6_E_DST;
+      OsrepErrorCancelled: Result := OSREP_M6_E_CANCELLED;
     else
       Result := OSREP_M6_E_DATA;
     end;
@@ -575,6 +578,7 @@ begin
     OSREP_M6_E_DST: Result := 'output buffer too small or not the original size';
     OSREP_M6_E_VERSION: Result := 'not an .osr v7 stream';
     OSREP_M6_E_INTERNAL: Result := 'internal error';
+    OSREP_M6_E_CANCELLED: Result := 'cancelled';
   else
     Result := 'unknown error';
   end;

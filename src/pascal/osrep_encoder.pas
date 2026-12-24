@@ -56,6 +56,9 @@ function SetLongRangeBackend(var Opt: TEncoderOptions;
   Window the dictionary of xz or zstd in bytes }
 function ApplyLongRangeBackend(var Opt: TEncoderOptions;
   const Backend: string; MinMatch, Align: LongWord; Window: QWord): Boolean;
+{ False when this program cannot start threads: everything then runs on the
+  calling one }
+function OsrepHasThreads: Boolean;
 function SeedFromNumber(N: QWord): TBytes;
 procedure EncodeToStream(InStream, OutStream: TStream;
   const Opt: TEncoderOptions; const Meta: TBytes = nil);
@@ -813,9 +816,16 @@ end;
 {$endif}
 
 { without cthreads a Unix program ends with run-time error 232 when it
-  starts a thread: a program that embeds the encoder has to fall back }
-function HasThreads: Boolean;
-{$ifdef unix}
+  starts a thread: a program that embeds the encoder has to fall back.
+  OSREP_NO_THREADS is for programs where the RTL's threads do not work: a
+  static Linux executable, where cthreads loads the thread library with dlopen
+  and the first thread ends in an access violation (FPC 3.2.2). }
+function OsrepHasThreads: Boolean;
+{$if defined(OSREP_NO_THREADS)}
+begin
+  Result := False;
+end;
+{$elseif defined(unix)}
 var
   TM: TThreadManager;
 begin
@@ -839,7 +849,7 @@ begin
   end;
   if Result > 64 then
     Result := 64;
-  if (Result > 1) and not HasThreads then
+  if (Result > 1) and not OsrepHasThreads then
     Result := 1;
 end;
 
@@ -1391,6 +1401,7 @@ var
           raise EOsrepError.Create(2, '-m6: long-range finder failed (' +
             IntToStr(R) + ')');
       end;
+      OsrepStep(LongWord(Phase), 3, Jobs[S][J].Hi, InSize);
     end;
     Started[S] := 0;
   end;
@@ -1586,10 +1597,13 @@ begin
         Jobs[S][J].Filter := @Filter[0];
       end;
     end;
-    Phase := 1;
-    RunPhase;
-    Phase := 2;
-    RunPhase;
+    for S := 1 to 2 do
+    begin
+      Phase := S;
+      OsrepStep(LongWord(S), 3, 0, InSize);
+      RunPhase;
+      OsrepStep(LongWord(S), 3, InSize, InSize);
+    end;
     R := OsrepLrEnd(@State[0]);
     if R < 0 then
       raise EOsrepError.Create(2, '-m6: long-range finder failed (' +
@@ -1619,6 +1633,7 @@ begin
   SetLength(All, MemLen(InSize));
   InStream.Position := 0;
   StreamReadAll(InStream, @All[0], InSize);
+  OsrepStep(1, 3, InSize, InSize);
   Ex.ShortMin := Opt.LrShort;
   Ex.ShortAlign := Opt.LrShortAlign;
   Ex.RepMin := Opt.LrRep;
@@ -1626,6 +1641,7 @@ begin
     TBits, @Filter[0], FBits, Coll);
   if Progress <> nil then
     Inc(Progress^, 2 * InSize);
+  OsrepStep(2, 3, InSize, InSize);
 {$endif}
   SetLength(Coll.Matches, Coll.Count);
   Result := Coll.Matches;
@@ -1736,6 +1752,7 @@ begin
     SetLength(LitBuf, Length(Block));
   end;
   BlocksCrc := 0;
+  OsrepStep(3, 3, 0, InSize);
   DI := 0;
   K := 0;
   while K < BlockCountQ do
@@ -1800,6 +1817,7 @@ begin
     BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
     if Opt.Progress <> nil then
       Inc(Opt.Progress^, BE - BS);
+    OsrepStep(3, 3, BE, InSize);
   end;
 
   SetLength(Ftr, OsrepFooterSize);
@@ -1876,6 +1894,8 @@ begin
     ThreadCount := 1;
   if ThreadCount > 64 then
     ThreadCount := 64;
+  if (ThreadCount > 1) and not OsrepHasThreads then
+    ThreadCount := 1;
 
   { With an explicit -mem, pick the block size from the budget so the choice
     does not depend on the machine: when -t is auto, size for the maximum
@@ -1941,6 +1961,7 @@ begin
     ThreadCount := 1;
   JobOpt := Opt;
   JobOpt.BlockSize := BSize;
+  OsrepStep(1, 1, 0, InSize);
   while BlockIndex < BlockCountQ do
   begin
     BatchCount := ThreadCount;
@@ -2013,6 +2034,7 @@ begin
     end;
     SetLength(Jobs, 0);
     SetLength(Workers, 0);
+    OsrepStep(1, 1, BlockStartQ, InSize);
   end;
 
   if Length(Meta) > 0 then

@@ -18,7 +18,7 @@ archiver. The final compression is a separate stage: a backend such as xz,
 zstd or `zpaq-std`. The code is Free Pascal, with C for the hot loops, and
 its license is MIT.
 
-**Status: 0.2.0 (2026-12-24), a pre-release.** Every 0.x release is a
+**Status: 0.2.1 (2026-12-24), a pre-release.** Every 0.x release is a
 pre-release; 1.0.0 will be the first stable one. Read
 [Known limits](#known-limits) before you use it on data you cannot
 replace.
@@ -64,7 +64,7 @@ each with its date. What changed in each version is in
 | Linux x86 | cross-built, run natively |
 | Linux ARM64 | cross-built, run under qemu |
 | Windows x64 and x86 | cross-built, run on Windows 10 and under Wine; Windows 7 SP1 in early 0.0.x releases |
-| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 0.2.0 has no macOS binary |
+| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 0.2.1 has no macOS binary |
 
 ### Known limits
 

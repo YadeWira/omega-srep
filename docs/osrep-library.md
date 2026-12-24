@@ -1,6 +1,6 @@
 # OSREP como librería para proyectos externos
 
-**Estado: OSREP 0.2.0, revisado el 2026-12-24.** Las secciones 2, 2.1, 3 y
+**Estado: OSREP 0.2.1, revisado el 2026-12-24.** Las secciones 2, 2.1, 3 y
 4.0 describen lo que hay; lo marcado como plan es del 2026-11-10 y no está
 hecho. La ABI **no está declarada estable**: es una decisión pendiente para
 la 1.0.0.
@@ -72,7 +72,7 @@ PAIA son consumidores naturales, aunque sus librerías aún no existan. Los
 ## 2. API de L0 (`osrep.h`)
 
 El header normativo es `include/osrep.h`; esto es lo que exporta la librería
-en 0.2.0, además de `osrep_run` (§2.1) y las seis funciones de 7-Zip.
+en 0.2.1, además de `osrep_run` (§2.1) y las seis funciones de 7-Zip.
 
 **Formatos:** `osrep_compress*` escribe v6 con los métodos 1 a 5 y v7 con el
 6, el default de la CLI (desde la API 3, en 0.2.0).
@@ -119,7 +119,7 @@ typedef struct osrep_options {
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
-const char *OSREP_CALL osrep_version(void);       /* "OSREP 0.2.0" */
+const char *OSREP_CALL osrep_version(void);       /* "OSREP 0.2.1" */
 int OSREP_CALL osrep_api_version(void);           /* desde la API 3 */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
@@ -230,7 +230,7 @@ misma forma que `srep_run`:
 ```c
 int osrep_run(int argc, char **argv, intptr_t in_handle,
               intptr_t out_handle, intptr_t err_handle);
-const char *osrep_version(void);   /* "OSREP 0.2.0" */
+const char *osrep_version(void);   /* "OSREP 0.2.1" */
 ```
 
 - `argv[0]` es el nombre del programa ("osrep") y el resto son los
@@ -329,7 +329,7 @@ El plugin toma el bloque sólido, llama a `osrep_compress` y entrega el
 inverso. Lee el bloque entero en memoria (el reader necesita el footer) y
 escribe v6 con `-m3`. `GetMethodProperty` publica `OSREP` y `CreateEncoder`/
 `CreateDecoder` son el coder de un solo stream (`ICompressCoder`); acepta
-`-mmt` con `ICompressSetCoderMt`, pero en 0.2.0 no lo usa: comprime con un
+`-mmt` con `ICompressSetCoderMt`, pero en 0.2.1 no lo usa: comprime con un
 hilo. Los errores se mapean a 7-Zip: datos dañados `S_FALSE` ("Data Error"),
 versión nueva (`OSREP_E_VERSION`) `E_NOTIMPL` ("Unsupported Method"), memoria `E_OUTOFMEMORY`.
 

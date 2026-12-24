@@ -25,7 +25,7 @@ const
   OsrepVersionV7        = 7;
 
   { the product version, not the format version }
-  OsrepProductVersion   = '0.2.0';
+  OsrepProductVersion   = '0.2.1';
   OsrepProductDate      = '2026-12-24';
 
   OsrepHeaderSize       = 28;
@@ -110,7 +110,60 @@ procedure ReadExact(Stream: TStream; var Buf; Count: SizeInt; const What: string
 function SeedSizeFor(HashId, HashSize: Byte; out SeedSize: SizeInt): Boolean;
 procedure DataError(const Msg: string);
 
+{ Progress and cancellation for a program that embeds OSREP.  The hooks belong
+  to the thread that sets them, stay until OsrepClearHooks, and are called
+  only on it, by the calls it makes (OsrepM6Encode, OsrepM6Decode,
+  EncodeToStream, TArchiveReader, OsrepRunArgs), whatever the threads those
+  use.  They do not change the output.  A hook must not raise an exception.
+
+  Progress: Done of Total bytes of pass Pass of Passes (-m6 encodes in 3
+  passes, or only in the last one for a tiny input, and everything else takes
+  1); Done never goes back in a pass and ends at
+  Total.  Cancel: any value but 0 ends the call with OsrepErrorCancelled
+  (OSREP_M6_E_CANCELLED).  Both come after each few hundred KiB in a -m6
+  search, at least after every block elsewhere. }
+const
+  OsrepErrorCancelled = 7;
+
+type
+  TOsrepProgressHook = procedure(User: Pointer; Pass, Passes: LongWord;
+    Done, Total: QWord);
+  TOsrepCancelHook = function(User: Pointer): LongInt;
+
+{ either may be nil }
+procedure OsrepSetHooks(Progress: TOsrepProgressHook; Cancel: TOsrepCancelHook;
+  User: Pointer);
+procedure OsrepClearHooks;
+{ for the encoder and the decoder: calls the hooks of this thread }
+procedure OsrepStep(Pass, Passes: LongWord; Done, Total: QWord);
+
 implementation
+
+threadvar
+  HookProgress: TOsrepProgressHook;
+  HookCancel: TOsrepCancelHook;
+  HookUser: Pointer;
+
+procedure OsrepSetHooks(Progress: TOsrepProgressHook; Cancel: TOsrepCancelHook;
+  User: Pointer);
+begin
+  HookProgress := Progress;
+  HookCancel := Cancel;
+  HookUser := User;
+end;
+
+procedure OsrepClearHooks;
+begin
+  OsrepSetHooks(nil, nil, nil);
+end;
+
+procedure OsrepStep(Pass, Passes: LongWord; Done, Total: QWord);
+begin
+  if Assigned(HookProgress) then
+    HookProgress(HookUser, Pass, Passes, Done, Total);
+  if Assigned(HookCancel) and (HookCancel(HookUser) <> 0) then
+    raise EOsrepError.Create(OsrepErrorCancelled, 'cancelled');
+end;
 
 constructor EOsrepError.Create(ACode: Integer; const AMsg: string);
 begin

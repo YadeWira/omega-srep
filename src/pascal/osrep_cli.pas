@@ -408,6 +408,18 @@ begin
   Result := 0;
 end;
 
+{ SysUtils' GetTickCount64, here and above, not the one of unit Windows: that
+  is an import that Windows XP does not have.  On XP it counts 32 bits. }
+function SecondsSince(Start: QWord): Double;
+var
+  T: QWord;
+begin
+  T := SysUtils.GetTickCount64;
+  if T < Start then
+    Inc(T, QWord(1) shl 32);
+  Result := (T - Start) / 1000;
+end;
+
 { -v2: a progress line (rewritten in place) on the error handle }
 procedure TOsrepCli.ProgressLine(Final: Boolean);
 var
@@ -424,7 +436,7 @@ begin
     if Pct > 99 then
       Pct := 99;
   end;
-  Secs := (GetTickCount64 - StartTick) / 1000;
+  Secs := SecondsSince(StartTick);
   WriteTo(ErrH, Format(#13'OSREP: %3d %%  %.1f s', [Pct, Secs]));
 end;
 
@@ -432,7 +444,7 @@ procedure TOsrepCli.StartProgress(Counter: PQWord; Total: QWord);
 begin
   ProgCounter := Counter;
   ProgTotal := Total;
-  if Verbose < 2 then
+  if (Verbose < 2) or not OsrepHasThreads then
     Exit;
   ProgStop := RTLEventCreate;
   ProgLive := True;
@@ -472,7 +484,7 @@ begin
   end;
   if Verbose < 1 then
     Exit;
-  Secs := (GetTickCount64 - StartTick) / 1000;
+  Secs := SecondsSince(StartTick);
   { the speed of the plain side: the input of an encode, the output of a
     decode }
   if Decode then
@@ -1299,7 +1311,7 @@ begin
   Result := 0;
   PosArgs := nil;
   EncOptions := DefaultEncoderOptions;
-  StartTick := GetTickCount64;
+  StartTick := SysUtils.GetTickCount64;
   try
     try
       ParseArgs(Args);

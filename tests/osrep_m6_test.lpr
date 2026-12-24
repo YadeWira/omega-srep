@@ -12,7 +12,8 @@ program osrep_m6_test;
 
 uses
   { NO_CTHREADS: a Unix program without thread support }
-  {$ifdef unix}{$ifndef NO_CTHREADS}cthreads,{$endif}{$endif} SysUtils, Classes, osrep_m6;
+  {$ifdef unix}{$ifndef NO_CTHREADS}cthreads,{$endif}{$endif} SysUtils, Classes, osrep_m6,
+  osrep_format, osrep_encoder, osrep_decoder;
 
 var
   Fails: Integer = 0;
@@ -196,6 +197,176 @@ begin
   end;
 end;
 
+type
+  THookLog = record
+    Calls, StopAt: Int64;        { StopAt: cancel at this call; 0 = never }
+    Pass, Passes: LongWord;
+    Done, Total: QWord;
+    Thread: TThreadID;
+    Bad: Boolean;
+  end;
+  PHookLog = ^THookLog;
+
+procedure LogProgress(User: Pointer; Pass, Passes: LongWord; Done, Total: QWord);
+var
+  L: PHookLog;
+begin
+  L := PHookLog(User);
+  if (GetCurrentThreadId <> L^.Thread) or (Done > Total) or (Pass > Passes) then
+    L^.Bad := True;
+  if L^.Calls > 0 then
+    if (Pass < L^.Pass) or (Passes <> L^.Passes) or (Total <> L^.Total) or
+       ((Pass = L^.Pass) and (Done < L^.Done)) or
+       ((Pass > L^.Pass) and (L^.Done <> L^.Total)) then
+      L^.Bad := True;
+  L^.Pass := Pass;
+  L^.Passes := Passes;
+  L^.Done := Done;
+  L^.Total := Total;
+  Inc(L^.Calls);
+end;
+
+function LogCancel(User: Pointer): LongInt;
+begin
+  Result := Ord((PHookLog(User)^.StopAt > 0) and
+    (PHookLog(User)^.Calls >= PHookLog(User)^.StopAt));
+end;
+
+procedure HookTest;
+var
+  P: TOsrepM6Params;
+  Src, S, T, D: TBytes;
+  L: THookLog;
+  R, Th, I: LongInt;
+  N: Int64;
+  Opt: TEncoderOptions;
+  InS, OutS: TMemoryStream;
+  Rd: TArchiveReader;
+
+  procedure Start(StopAt: Int64);
+  begin
+    FillChar(L, SizeOf(L), 0);
+    L.StopAt := StopAt;
+    L.Thread := GetCurrentThreadId;
+    OsrepSetHooks(@LogProgress, @LogCancel, @L);
+  end;
+
+  procedure Complete(const What: string; Passes: LongWord);
+  begin
+    Check(not L.Bad and (L.Pass = Passes) and (L.Passes = Passes) and
+      (L.Done = L.Total) and (L.Total = QWord(Length(Src))),
+      'progress: ' + What);
+  end;
+
+  { the v6 methods; the code of the EOsrepError, 0 = none }
+  function V6(Threads: LongInt; Decode: Boolean): LongInt;
+  begin
+    Result := 0;
+    Rd := nil;
+    try
+      try
+        if Decode then
+        begin
+          OutS.Position := 0;
+          Rd := TArchiveReader.CreateFromStream(OutS, False);
+          Rd.DecodeToBytes(D);
+        end
+        else
+        begin
+          Opt := DefaultEncoderOptions;
+          Opt.Method := 3;
+          Opt.BlockSize := 1 shl 20;
+          Opt.Threads := Threads;
+          InS.Position := 0;
+          OutS.Clear;
+          EncodeToStream(InS, OutS, Opt);
+        end;
+      except
+        on E: EOsrepError do
+          Result := E.Code;
+      end;
+    finally
+      Rd.Free;
+    end;
+  end;
+
+begin
+  Src := MakeInput(3, 6000000, 91);
+  for Th := 1 to 4 do
+  begin
+    OsrepM6ParamsDefault(P);
+    P.MinLen := 64;
+    P.Align := 1;
+    P.BlockSize := 1 shl 20;
+    P.Threads := Th;
+    OsrepClearHooks;
+    S := Encode(Src, P, R);
+    Start(0);
+    T := Encode(Src, P, R);
+    Check((R = OSREP_M6_OK) and Same(S, T), 'hooks change the stream');
+    Complete('encode', 3);
+    Check(L.Calls > 8, 'progress calls');
+    N := L.Calls;
+    for I := 1 to 12 do
+    begin
+      Start(1 + (N - 1) * (I - 1) div 11);
+      T := Encode(Src, P, R);
+      Check(R = OSREP_M6_E_CANCELLED, Format('cancel at %d: %d', [L.StopAt, R]));
+      Check((L.Calls = L.StopAt) and not L.Bad, 'called after the cancel');
+    end;
+  end;
+  Check(OsrepM6LastError = 'cancelled', 'cancel: the message');
+  Start(0);
+  D := Decode(S, R);
+  Check((R = OSREP_M6_OK) and Same(D, Src), 'decode with hooks');
+  Complete('decode', 1);
+  N := L.Calls;
+  for I := 1 to N do
+  begin
+    Start(I);
+    D := Decode(S, R);
+    Check(R = OSREP_M6_E_CANCELLED, 'decode: cancel');
+  end;
+
+  InS := TMemoryStream.Create;
+  OutS := TMemoryStream.Create;
+  try
+    InS.WriteBuffer(Src[0], Length(Src));
+    for Th := 1 to 3 do
+    begin
+      Start(0);
+      Check(V6(Th, False) = 0, 'v6 encode with hooks');
+      Complete('v6 encode', 1);
+      Start(2);
+      Check(V6(Th, False) = OsrepErrorCancelled, 'v6 encode: cancel');
+    end;
+    Start(0);
+    Check(V6(1, False) = 0, 'v6 encode after a cancel');
+    Start(0);
+    Check((V6(1, True) = 0) and Same(D, Src), 'v6 decode with hooks');
+    Complete('v6 decode', 1);
+    Start(3);
+    Check(V6(1, True) = OsrepErrorCancelled, 'v6 decode: cancel');
+  finally
+    InS.Free;
+    OutS.Free;
+  end;
+
+  { an empty and a tiny input }
+  for I := 0 to 1 do
+  begin
+    Src := MakeInput(2, I * 40, 5);
+    Start(0);
+    S := Encode(Src, P, R);
+    Check(R = OSREP_M6_OK, 'tiny encode with hooks');
+    Complete('tiny encode', 3);
+  end;
+  OsrepClearHooks;
+  N := L.Calls;
+  S := Encode(Src, P, R);
+  Check((R = OSREP_M6_OK) and (L.Calls = N), 'OsrepClearHooks');
+end;
+
 procedure SelfTest;
 var
   P, Q: TOsrepM6Params;
@@ -336,6 +507,9 @@ begin
   P.Threads := -1;
   Check(OsrepM6Check(P) = OSREP_M6_E_ARG, 'threads: -1 rejected');
 
+  HookTest;
+
+{$ifndef OSREP_NO_THREADS}   { the test's own threads crash there too }
   { four calls at once, each with its own input and two threads }
   OsrepM6ParamsDefault(P);
   P.MinLen := 64;
@@ -354,6 +528,7 @@ begin
     Check(Ws[I].Ok, Format('thread %d', [I]));
     Ws[I].Free;
   end;
+{$endif}
 end;
 
 var
