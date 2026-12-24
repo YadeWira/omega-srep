@@ -125,6 +125,10 @@ function MapException(E: Exception): LongInt;
 begin
   if E is EOsrepApiError then
     Result := EOsrepApiError(E).Code
+  else if E is EOsrepVersionError then
+    Result := OsrepEVersion
+  else if E is EOsrepUnsupportedError then
+    Result := OsrepEUnsupported
   else if E is EOsrepError then
     case EOsrepError(E).Code of
       2: Result := OsrepEArg;

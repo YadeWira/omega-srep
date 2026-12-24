@@ -662,7 +662,11 @@ begin
   begin
     if (Archive <> nil) and OsrepIsRegularFile(Name) then
       Archive.Verify;
-    F := TFileStream.Create(Name, fmCreate);
+    { no lock on a device: two runs may write to /dev/null }
+    if (Name <> '') and FileExists(Name) and not OsrepIsRegularFile(Name) then
+      F := TFileStream.Create(Name, fmCreate or fmShareDenyNone)
+    else
+      F := TFileStream.Create(Name, fmCreate);
     { never delete a device or a pipe after an error }
     if OsrepIsRegularFile(Name) then
       OutFile := Name;

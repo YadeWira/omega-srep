@@ -288,8 +288,8 @@ La spec `14cfd76`/`931effa` cerró el digest VHASH-128, el orden de
    zpaq-std/zpaqfranz.
 2. **Otros `hash_id`.** La tabla declara MD5 (0), SHA-1 (2), SHA-512 (3) y
    SipHash-2-4 (5), pero el lector solo verifica VHASH-128 (4) y el caso sin
-   digest. Con esos ids `-d` da un error claro de “digest hash id N is not
-   implemented”; `--verify` sigue pasando. No hay fixtures para ellos.
+   digest. Con esos ids `-d` y `--verify` dan “digest type not supported”
+   (exit 4; `OSREP_E_UNSUPPORTED` en la librería). No hay fixtures para ellos.
 3. **Opciones de encoder no equivalentes a SREP.** `-m4`/`-m5` existen
    (lazy y cadena más profunda) pero no replican exactamente los métodos de
    SREP; `-aN/M` ignora `M`; `-c` es el paso de inserción del hash chain y

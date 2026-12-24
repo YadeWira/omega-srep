@@ -310,6 +310,19 @@ Las de v5, más:
   (no se adivina si es guardado o comprimido).
 - `block_crc` cubre el payload completo: un `statsize` o un `literal_bytes`
   manipulados también se detectan.
+- Los tamaños se comprueban antes de reservar memoria: los `origsize` suman
+  `original_size`, y los literales más los `length` alcanzan a cubrirlo.
+- Los `length` de todos los records no suman más de 4 veces
+  `original_size`. En un archivo bien formado suman a lo sumo una vez (§2.7);
+  el margen es para no rechazar matches pisados en destino, que los lectores
+  siempre aceptaron. Sin tope, cada record de pocos bytes puede costar un
+  bloque entero de trabajo.
+- Digest que el lector no implementa (OSREP solo VHASH-128) → "digest type
+  not supported", también en `--verify`.
+- Magic `OSR8` u `OSR9` → escrito por un OSREP más nuevo, no un archivo
+  dañado.
+
+`tests/hostile.sh` y `tests/fuzz_v6.sh` prueban estas reglas.
 
 ## 4. CLI: lo que la 3.0.0 puede limpiar
 

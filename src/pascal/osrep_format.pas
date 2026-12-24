@@ -49,6 +49,10 @@ type
     property Code: Integer read FCode;
   end;
 
+  { still exit code 4 in the CLI; the library gives them their own codes }
+  EOsrepVersionError = class(EOsrepError);      { written by a newer OSREP }
+  EOsrepUnsupportedError = class(EOsrepError);  { a digest not implemented }
+
   TArchiveHeader = record
     Version: Byte;
     Flags: Byte;

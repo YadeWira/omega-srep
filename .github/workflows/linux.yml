@@ -42,9 +42,11 @@ jobs:
           - group: CLI
             tests: native_cdc native_match memory_budget decode_blockwise stdin_temp
           - group: format v6
-            tests: v6_encode
+            tests: v6_encode fuzz_v6 hostile
           - group: format v7
             tests: v7_longrange fuzz_v7
+          - group: over 2 GiB
+            tests: big_2gib
           - group: library
             tests: lib lib_7z lib_run
           - group: osrep_m6 API
@@ -54,7 +56,7 @@ jobs:
           - group: fragmenter
             tests: sha1 zpaq_cdc_vectors zpaq_fragments_exact osrep_cdc_mode fragment_format
     env:
-      FUZZ_CASES: 3000    # fuzz_v7: under a minute
+      FUZZ_CASES: 3000    # fuzz_v6 and fuzz_v7
       OREP_FUZZ_N: 400    # the orep_fuzz part of orep
     steps:
       - uses: actions/checkout@v6

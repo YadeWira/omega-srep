@@ -48,7 +48,8 @@ enum {
                               this release writes and reads) */
   OSREP_E_NOT_TAKEN = 6,   /* reserved: OSREP takes any bytes, so it is not
                               returned by this release */
-  OSREP_E_UNSUPPORTED = 7  /* an option or method not implemented yet */
+  OSREP_E_UNSUPPORTED = 7  /* an option, a method or an archive's digest type
+                              not implemented yet */
 };
 
 /* Error codes may be added. A caller treats one it does not know as an

@@ -333,7 +333,8 @@ begin
     else
       Result := OSREP_M6_E_DATA;
     end;
-    if Pos('unsupported version', E.Message) > 0 then
+    if (E is EOsrepVersionError) or
+       (Pos('unsupported version', E.Message) > 0) then
       Result := OSREP_M6_E_VERSION;
   end
   else
