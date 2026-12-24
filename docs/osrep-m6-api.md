@@ -39,7 +39,7 @@ R := OsrepM6Decode(Stream, StreamLen, Out, Orig);   { Out de Orig bytes exactos 
 | `MinLen` | 512 | 32..65536 | match más corto. 512 delante de lzma/zstd/plz; 64 delante de un LZ sin modelo; 32 sin backend |
 | `Align` | 16 | 1..4096 | los largos son múltiplos de `Align`: 16 no corre la posición módulo 16 que modela lzma; 1 sin backend |
 | `BlockSize` | 8 MiB | 64 KiB..256 MiB | bloque de literales del stream; no cambia los matches |
-| `Threads` | 1 | ≥ 0 | presupuesto de hilos: la búsqueda corre en el hilo que llama y no crea otros |
+| `Threads` | 1 | ≥ 0 | hilos de la búsqueda al comprimir (hasta 0.1.0 se ignoraba): 1 no crea ninguno, 0 es uno por CPU hasta 8, máximo 64. El stream es el mismo con cualquier valor. En Unix el programa necesita `cthreads`; sin él sigue en el hilo que llama. Descomprimir usa uno |
 | `Digest` | no | | VHASH-128 por bloque. Sin él quedan los CRC-32C de la tabla y de cada bloque |
 
 ## Memoria
@@ -53,7 +53,7 @@ Aparte de la entrada y la salida:
   match, contada en su peor caso, `SrcLen/MinLen`, y con el crecimiento por
   duplicación) y dos trozos de 256 KiB en curso (desde 0.0.18: las
   posiciones que vale la pena buscar, 16 bytes cada una; en el peor caso
-  todas, ~25 MB). Medido con
+  todas, ~25 MB; con `Threads` > 1, por cada hilo). Medido con
   6,5 GiB y `-l512`: pico de 416 MB anónimos contra una cota de 1.353 MB;
   con 300 MB, 26 contra 73 MB.
 - **Decoder: `OsrepM6DecMem`**, ~1 MiB: cuatro cursores de 64 KiB sobre el

@@ -91,7 +91,11 @@ With `-dOSREP_NO_NATIVE` the units are all Pascal and need no object: the
 streams are byte for byte the same, slower.
 
 Memory: `OsrepM6EncMem` and `OsrepM6DecMem` (besides the input and output
-buffers). Threads: the search runs on the calling thread and starts none.
+buffers). Threads: `TOsrepM6Params.Threads` (default 1: only the calling
+thread; 0: one per CPU, up to 8) speeds up `OsrepM6Encode`; the stream is
+the same for any value. On Unix the program needs `cthreads` first in its
+uses clause; without it the search stays on the calling thread. Decoding
+uses one thread.
 
 ## The command line in the program: `osrep_cli.pas`
 

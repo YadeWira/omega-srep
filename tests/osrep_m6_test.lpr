@@ -1,6 +1,6 @@
 { Tests of src/pascal/osrep_m6.pas (the embeddable -m6 / v7 API).
 
-    osrep_m6_test enc <in> <out> <minlen> <align> <block> <digest 0/1>
+    osrep_m6_test enc <in> <out> <minlen> <align> <block> <digest 0/1> [threads]
     osrep_m6_test dec <in.osr> <out>
     osrep_m6_test self            built-in checks (exit 1 on a failure)
     osrep_m6_test reject <file>   the file must decode with an error
@@ -11,7 +11,8 @@ program osrep_m6_test;
 {$mode objfpc}{$H+}
 
 uses
-  {$ifdef unix}cthreads,{$endif} SysUtils, Classes, osrep_m6;
+  { NO_CTHREADS: a Unix program without thread support }
+  {$ifdef unix}{$ifndef NO_CTHREADS}cthreads,{$endif}{$endif} SysUtils, Classes, osrep_m6;
 
 var
   Fails: Integer = 0;
@@ -203,6 +204,7 @@ var
   Kind, Size, PI, I, J, Step: Integer;
   Len, Orig: QWord;
   Ws: array[0..3] of TWorker;
+  Budgets: array[0..5] of LongInt = (0, 2, 3, 8, 64, 1000);
   Sizes: array[0..5] of Integer = (0, 1, 31, 4096, 300000, 1100000);
 begin
   { parameter checks }
@@ -292,9 +294,28 @@ begin
   Check(OsrepM6OrigSize(@T[0], 64, Orig) = OSREP_M6_E_VERSION, 'v6 header');
   Check(OsrepM6ErrorText(OSREP_M6_E_DST) <> '', 'error text');
 
-  { four threads at once, each with its own input }
+  { the same stream for any thread budget, and EncMem grows with it }
   OsrepM6ParamsDefault(P);
   P.MinLen := 64;
+  P.Align := 1;
+  Src := MakeInput(3, 5000000, 77);
+  S := Encode(Src, P, R);
+  Check(R = OSREP_M6_OK, 'threads: 1');
+  Len := OsrepM6EncMem(Length(Src), P);
+  for I := 0 to High(Budgets) do
+  begin
+    P.Threads := Budgets[I];
+    T := Encode(Src, P, R);
+    Check((R = OSREP_M6_OK) and Same(S, T), Format('threads: %d', [Budgets[I]]));
+    Check(OsrepM6EncMem(Length(Src), P) >= Len, 'EncMem with threads');
+  end;
+  P.Threads := -1;
+  Check(OsrepM6Check(P) = OSREP_M6_E_ARG, 'threads: -1 rejected');
+
+  { four calls at once, each with its own input and two threads }
+  OsrepM6ParamsDefault(P);
+  P.MinLen := 64;
+  P.Threads := 2;
   for I := 0 to 3 do
   begin
     Ws[I] := TWorker.Create(True);
@@ -323,13 +344,15 @@ begin
     if Fails > 0 then
       Halt(1);
   end
-  else if (ParamCount = 7) and (ParamStr(1) = 'enc') then
+  else if (ParamCount in [7, 8]) and (ParamStr(1) = 'enc') then
   begin
     OsrepM6ParamsDefault(P);
     P.MinLen := StrToInt(ParamStr(4));
     P.Align := StrToInt(ParamStr(5));
     P.BlockSize := StrToInt(ParamStr(6));
     P.Digest := ParamStr(7) = '1';
+    if ParamCount = 8 then
+      P.Threads := StrToInt(ParamStr(8));
     Src := LoadFile(ParamStr(2));
     S := Encode(Src, P, R);
     if R <> OSREP_M6_OK then
@@ -363,7 +386,7 @@ begin
   else
   begin
     WriteLn(StdErr, 'usage: osrep_m6_test self | enc <in> <out> <minlen> ',
-      '<align> <block> <digest> | dec <in> <out> | reject <file>');
+      '<align> <block> <digest> [threads] | dec <in> <out> | reject <file>');
     Halt(2);
   end;
 end.

@@ -4,7 +4,7 @@
   is anonymous memory.  A thread samples RssAnon and reports its peak next
   to OsrepM6EncMem / OsrepM6DecMem.  Unix, 64-bit.
 
-    osrep_m6_big enc <in> <out.osr> [minlen align]
+    osrep_m6_big enc <in> <out.osr> [minlen align [threads]]
     osrep_m6_big dec <in.osr> <out>
 
   tests/osrep_m6_big.sh runs it on 6.5 GiB from tests/orep_bigsrc.c. }
@@ -114,13 +114,15 @@ var
   One: Byte;
 begin
   if ParamCount < 3 then
-    Die('usage: enc <in> <out> [minlen align] | dec <in> <out>');
+    Die('usage: enc <in> <out> [minlen align [threads]] | dec <in> <out>');
   OsrepM6ParamsDefault(P);
   if ParamCount >= 5 then
   begin
     P.MinLen := StrToInt(ParamStr(4));
     P.Align := StrToInt(ParamStr(5));
   end;
+  if ParamCount >= 6 then
+    P.Threads := StrToInt(ParamStr(6));
   S := TSampler.Create(False);
   T0 := GetTickCount64;
   Src := MapRead(ParamStr(2), SrcLen);

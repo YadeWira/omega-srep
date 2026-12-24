@@ -54,8 +54,13 @@ type
     Align: LongWord;
     { literal block of the stream; it does not change the matches }
     BlockSize: LongWord;
-    { the thread budget: the -m6 search runs on one thread and never starts
-      another; values above 1 are accepted for later releases }
+    { threads for the search of OsrepM6Encode: 1 (the default) stays on the
+      calling thread, 0 is one per CPU up to 8, at most 64.  The stream is
+      the same for any value.  With N > 1 the call starts N threads, which
+      end before it returns, and waits for them between its own steps.  On
+      Unix the program needs cthreads (first in its uses clause); without it,
+      and if a thread cannot be started, the search goes on with fewer.
+      OsrepM6EncMem counts them.  Decoding uses one thread. }
     Threads: LongInt;
     { a VHASH-128 digest per block (as the CLI writes by default); off, the
       table and every block still carry a CRC-32C }
@@ -248,13 +253,15 @@ var
   Entries, Table, Filter, MaxMatch, Matches, TableBytes, Finder,
     Blocks, BS, Piece: QWord;
   TBits, FBits: LongWord;
+  T: QWord;
 begin
   { the finder: the hash table (6 u32 a bucket, 4 ways; the Pascal reference
     takes 8 u32 and a copy of the input), the bit filter (16 bits or more a
     window; the reference, 8), the match list, 24 bytes a match, grown by
     doubling (old and new arrays at once), and two pieces of 256 KiB at
-    once: the hashes of their indexed windows, and their positions worth a
-    lookup, 16 bytes each, all of them at worst, grown by doubling }
+    once for each thread: the hashes of their indexed windows, and their
+    positions worth a lookup, 16 bytes each, all of them at worst, grown by
+    doubling; and what a thread touches of its stack }
   Entries := SrcLen div (P.MinLen div 2) + 1;
   TBits := 4;
   while (QWord(1) shl TBits) * 4 < Entries * 2 do
@@ -265,9 +272,17 @@ begin
     Inc(FBits);
   Table := (QWord(1) shl TBits) * 6 * 4;
   Piece := 256 * 1024;
+  { no more threads than pieces; a piece is a multiple of MinLen / 2, so it
+    may be a little under 256 KiB }
+  T := QWord(OsrepLrThreadCount(P.Threads));
+  if T > SrcLen div (Piece - P.MinLen div 2) + 1 then
+    T := SrcLen div (Piece - P.MinLen div 2) + 1;
   if Piece > SrcLen then
     Piece := SrcLen;
   Piece := 2 * (3 * Piece * 16 + 64 * 1024 + (Piece div (P.MinLen div 2) + 2) * 8);
+  Piece := Piece * T;
+  if T > 1 then
+    Inc(Piece, T * 64 * 1024);
 {$else}
   while (QWord(1) shl FBits) < Entries * 8 do
     Inc(FBits);
@@ -356,7 +371,7 @@ begin
       Opt.Align := P.Align;
       Opt.BlockSize := P.BlockSize;
       Opt.Stride := 1;
-      Opt.Threads := 1;
+      Opt.Threads := P.Threads;
       Opt.UseHash := P.Digest;
       if not P.Digest then
         Opt.Seed := nil;

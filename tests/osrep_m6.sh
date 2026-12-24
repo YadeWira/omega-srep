@@ -98,6 +98,49 @@ for f in "$CORPUS"/*; do
 done
 echo "  $n cases"
 
+echo "== threads =="
+# 48 MB, so the search lasts long enough to count its threads
+python3 - "$TMP/w/big.bin" <<'EOF'
+import random, sys
+r = random.Random(5)
+base = r.getrandbits(8 * (12 << 20)).to_bytes(12 << 20, 'little')
+with open(sys.argv[1], 'wb') as f:
+    for v in range(4):
+        b = bytearray(base)
+        for k in range(3000):
+            b[r.randrange(len(b))] = v
+        f.write(b)
+EOF
+"$NAT/osrep_m6_test" enc "$TMP/w/big.bin" "$TMP/w/t1" 64 1 8388608 0 1 || fail "1 thread"
+for t in 0 2 4; do
+  "$NAT/osrep_m6_test" enc "$TMP/w/big.bin" "$TMP/w/t" 64 1 8388608 0 $t || fail "$t threads"
+  cmp -s "$TMP/w/t1" "$TMP/w/t" || fail "$t threads: other bytes"
+done
+# the budget is what really runs: the caller plus N
+if [ -r /proc/self/status ]; then
+  for t in 1:1 2:3 4:5; do
+    "$NAT/osrep_m6_test" enc "$TMP/w/big.bin" "$TMP/w/t" 64 1 8388608 0 "${t%:*}" &
+    pid=$!; max=0
+    while n=$(awk '/^Threads:/{print $2}' "/proc/$pid/status" 2>/dev/null) && [ -n "$n" ]; do
+      if [ "$n" -gt "$max" ]; then max=$n; fi
+      sleep 0.01
+    done
+    wait $pid || fail "threads ${t%:*}"
+    [ "$max" -eq "${t#*:}" ] || fail "Threads=${t%:*}: $max threads, expected ${t#*:}"
+  done
+fi
+# a Unix program without cthreads: any budget runs on the calling thread
+mkdir -p "$TMP/nothr/u"
+fpc -Mobjfpc -O2 -Sh -dNO_CTHREADS -Fu"$ROOT/src/pascal" -Fo"$NAT" \
+  -FU"$TMP/nothr/u" -FE"$TMP/nothr" "$ROOT/tests/osrep_m6_test.lpr" \
+  >"$TMP/nothr.log" 2>&1 || { cat "$TMP/nothr.log"; fail "fpc without cthreads"; }
+for t in 0 4; do
+  "$TMP/nothr/osrep_m6_test" enc "$TMP/w/big.bin" "$TMP/w/t" 64 1 8388608 0 $t \
+    || fail "no cthreads, Threads=$t"
+  cmp -s "$TMP/w/t1" "$TMP/w/t" || fail "no cthreads: other bytes"
+done
+rm -f "$TMP/w/big.bin" "$TMP/w/t1" "$TMP/w/t"
+
 echo "== a v6 stream is refused =="
 "$NAT/osrep" -m3 "$CORPUS/text.bin" "$TMP/w/v6.osr" >/dev/null 2>&1 || fail "v6 encode"
 "$NAT/osrep_m6_test" reject "$TMP/w/v6.osr" || fail "v6 accepted"

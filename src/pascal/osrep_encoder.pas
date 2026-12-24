@@ -41,6 +41,10 @@ function DefaultEncoderOptions: TEncoderOptions;
 function SeedFromNumber(N: QWord): TBytes;
 procedure EncodeToStream(InStream, OutStream: TStream;
   const Opt: TEncoderOptions; const Meta: TBytes = nil);
+{ the threads the -m6 finder uses for Opt.Threads = Threads: 0 is one per
+  CPU up to 8, at most 64, and 1 if the program has no thread support (on
+  Unix, without cthreads).  A small input uses fewer. }
+function OsrepLrThreadCount(Threads: LongInt): LongInt;
 
 implementation
 
@@ -557,6 +561,37 @@ begin
     Result := 1;
 end;
 {$endif}
+
+{ without cthreads a Unix program ends with run-time error 232 when it
+  starts a thread: a program that embeds the encoder has to fall back }
+function HasThreads: Boolean;
+{$ifdef unix}
+var
+  TM: TThreadManager;
+begin
+  { only a real thread manager has this hook }
+  Result := GetThreadManager(TM) and Assigned(TM.InitManager);
+end;
+{$else}
+begin
+  Result := True;
+end;
+{$endif}
+
+function OsrepLrThreadCount(Threads: LongInt): LongInt;
+begin
+  Result := Threads;
+  if Result <= 0 then
+  begin
+    Result := OsrepCpuCount;
+    if Result > 8 then
+      Result := 8;
+  end;
+  if Result > 64 then
+    Result := 64;
+  if (Result > 1) and not HasThreads then
+    Result := 1;
+end;
 
 function MatchLength(const Data: TBytes; A, B, MaxLen: SizeInt): SizeInt;
 var
@@ -1268,19 +1303,6 @@ begin
     T := LongInt(NPieces);
   if T < 1 then
     T := 1;
-  for S := 0 to 1 do
-  begin
-    SetLength(Jobs[S], T);
-    for J := 0 to T - 1 do
-    begin
-      Jobs[S][J] := TLrJob.Create;
-      Jobs[S][J].Win := Win;
-      Jobs[S][J].Step := Step;
-      Jobs[S][J].FBits := FBits;
-      Jobs[S][J].Filter := @Filter[0];
-    end;
-    Started[S] := 0;
-  end;
   Pool := nil;
   try
     if T > 1 then
@@ -1295,7 +1317,30 @@ begin
         Pool[J].Done := RTLEventCreate;
         Pool[J].Thread := BeginThread(@LrWorkerFunc, Pointer(Pool[J]));
         if Pool[J].Thread = TThreadID(0) then
-          raise EOsrepError.Create(2, '-m6: cannot start a thread');
+        begin
+          { go on with the ones that did start (none: this thread) }
+          RTLEventDestroy(Pool[J].Go);
+          RTLEventDestroy(Pool[J].Done);
+          Pool[J].Free;
+          SetLength(Pool, J);
+          Break;
+        end;
+      end;
+      T := Length(Pool);
+      if T < 1 then
+        T := 1;
+    end;
+    for S := 0 to 1 do
+    begin
+      Started[S] := 0;
+      SetLength(Jobs[S], T);
+      for J := 0 to T - 1 do
+      begin
+        Jobs[S][J] := TLrJob.Create;
+        Jobs[S][J].Win := Win;
+        Jobs[S][J].Step := Step;
+        Jobs[S][J].FBits := FBits;
+        Jobs[S][J].Filter := @Filter[0];
       end;
     end;
     Phase := 1;
@@ -1376,17 +1421,7 @@ begin
     Step := Opt.Stride;
 
   { threads for the finder's hashes: -t, or as many as the CPUs, up to 8 }
-  LrThreads := Opt.Threads;
-  if LrThreads <= 0 then
-  begin
-    LrThreads := OsrepCpuCount;
-    if LrThreads > 8 then
-      LrThreads := 8;
-  end;
-  if LrThreads < 1 then
-    LrThreads := 1;
-  if LrThreads > 64 then
-    LrThreads := 64;
+  LrThreads := OsrepLrThreadCount(Opt.Threads);
   Matches := LrFindMatches(InStream, InSize, MinLen, Win, Step, Opt.Align,
     LrThreads, Opt.Progress);
 

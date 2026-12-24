@@ -38,6 +38,9 @@ ls -l "$WORK/in.bin"
 
 echo "== API encode, API decode =="
 "$B/osrep_m6_big" enc "$WORK/in.bin" "$WORK/api.osr"
+"$B/osrep_m6_big" enc "$WORK/in.bin" "$WORK/api4.osr" 512 16 4
+cmp "$WORK/api.osr" "$WORK/api4.osr" || fail "4 threads: other bytes"
+rm -f "$WORK/api4.osr"
 "$B/osrep_m6_big" dec "$WORK/api.osr" "$WORK/out.bin"
 [ "$(sha256sum < "$WORK/out.bin" | cut -c1-64)" = "$sha" ] || fail "api round trip"
 rm -f "$WORK/out.bin"
