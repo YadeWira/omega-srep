@@ -60,7 +60,8 @@ type
     FSumOrig: QWord;
     FSumStat: QWord;
     { v7: the match table (destination order) and where the blocks start }
-    FIsV7: Boolean;
+    FIsV7: Boolean;    { v7 or v8 }
+    FIsV8: Boolean;
     FBlocksStart: Int64;
     FMatchCount: QWord;
     FMatchBytes: QWord;               { sum of the match lengths }
@@ -69,6 +70,8 @@ type
     procedure LoadHeaderFooter;
     procedure CheckDigestType;
     procedure LoadMatchTable(TableStart: Int64);
+    procedure LoadExtensions(var Pos: Int64; Limit: Int64);
+    procedure CheckPatchBytes(I: Int64; const BH: TBlockHeader);
     procedure DecodeV7(OutStream: TStream; out Data: TBytes;
       Target: PByte = nil);
     procedure ValidateMeta;
@@ -492,9 +495,9 @@ begin
     FStream.Position := 0;
     ReadExact(FStream, Buf[0], 4, 'header');
     if (Buf[0] = Ord('O')) and (Buf[1] = Ord('S')) and (Buf[2] = Ord('R')) and
-       (Buf[3] > Ord('7')) and (Buf[3] <= Ord('9')) then
+       (Buf[3] > Ord('8')) and (Buf[3] <= Ord('9')) then
       raise EOsrepVersionError.Create(4, Format('the archive was written by ' +
-        'a newer OSREP (format v%s); this version reads v6 and v7',
+        'a newer OSREP (format v%s); this version reads v6, v7 and v8',
         [Chr(Buf[3])]));
   end;
 
@@ -505,18 +508,20 @@ begin
   FStream.Position := 0;
   ReadExact(FStream, Buf[0], OsrepHeaderSize, 'header');
 
-  FIsV7 := GetU32LE(Buf, 0) = OsrepMagicHeaderV7;
+  FIsV8 := GetU32LE(Buf, 0) = OsrepMagicHeaderV8;
+  FIsV7 := FIsV8 or (GetU32LE(Buf, 0) = OsrepMagicHeaderV7);
   if (GetU32LE(Buf, 0) <> OsrepMagicHeader) and not FIsV7 then
-    DataError('bad magic: not an OSR6 or OSR7 archive');
+    DataError('bad magic: not an OSR6, OSR7 or OSR8 archive');
   FHeader.Version := Buf[4];
-  if FHeader.Version > OsrepVersion + Ord(FIsV7) then
+  if FHeader.Version > OsrepVersion + Ord(FIsV7) + Ord(FIsV8) then
     raise EOsrepVersionError.Create(4, Format('unsupported version %d ' +
-      '(expected %d)', [FHeader.Version, OsrepVersion + Ord(FIsV7)]));
+      '(expected %d)',
+      [FHeader.Version, OsrepVersion + Ord(FIsV7) + Ord(FIsV8)]));
   if FIsV7 then
   begin
-    if FHeader.Version <> OsrepVersionV7 then
+    if FHeader.Version <> OsrepVersionV7 + Ord(FIsV8) then
       DataError(Format('unsupported version %d (expected %d)',
-        [FHeader.Version, OsrepVersionV7]));
+        [FHeader.Version, OsrepVersionV7 + Ord(FIsV8)]));
   end
   else if FHeader.Version <> OsrepVersion then
     DataError(Format('unsupported version %d (expected %d)',
@@ -525,7 +530,7 @@ begin
   if (FHeader.Flags and not 1) <> 0 then
     DataError(Format('unsupported flags byte $%02x', [FHeader.Flags]));
   if FIsV7 and (FHeader.Flags <> 0) then
-    DataError('v7 archive with the dup flag');
+    DataError(Format('v%d archive with the dup flag', [FHeader.Version]));
   FHeader.HashId := Buf[6];
   FHeader.HashSize := Buf[7];
   FHeader.MaxMatch := GetU32LE(Buf, 8);
@@ -587,6 +592,8 @@ begin
   if FDataEnd < DataStart then
     DataError('block area ends before it starts');
   FBlocksStart := DataStart;
+  if FIsV8 then
+    LoadExtensions(DataStart, FDataEnd);
   if FIsV7 then
   begin
     { the footer's stat_size is the size of the match table }
@@ -598,6 +605,59 @@ begin
   if QWord(FHeader.BlockCount) * QWord(OsrepBlockHeaderSize) >
      QWord(FDataEnd - FBlocksStart) then
     DataError('block count does not fit in the block area');
+end;
+
+{ v8: the extension area, from Pos; Pos ends after it.  No type is defined
+  yet, so a critical section is one from a newer OSREP. }
+procedure TArchiveReader.LoadExtensions(var Pos: Int64; Limit: Int64);
+var
+  Buf: TBytes;
+  Size, P, N: LongWord;
+begin
+  if Limit - Pos < 8 then
+    DataError('the extension area does not fit before the footer');
+  SetLength(Buf, 4);
+  FStream.Position := Pos;
+  ReadExact(FStream, Buf[0], 4, 'extension area');
+  Size := GetU32LE(Buf, 0);
+  if (Size > OsrepMaxExtSize) or (Int64(Size) > Limit - Pos - 8) then
+    DataError('bad size of the extension area');
+  SetLength(Buf, SizeInt(Size) + 8);
+  ReadExact(FStream, Buf[4], SizeInt(Size) + 4, 'extension area');
+  if Crc32C(Buf, 0, SizeInt(Size) + 4) <> GetU32LE(Buf, SizeInt(Size) + 4) then
+    DataError('extension area CRC mismatch');
+  P := 4;
+  while P < Size + 4 do
+  begin
+    if Size + 4 - P < 8 then
+      DataError('an extension section does not fit in its area');
+    N := GetU32LE(Buf, P + 4);
+    if N > Size + 4 - P - 8 then
+      DataError('an extension section does not fit in its area');
+    if (Buf[P + 3] <> 0) or (Buf[P + 2] > 1) then
+      DataError('an extension section with unknown flags');
+    if Buf[P + 2] = 1 then
+      raise EOsrepVersionError.Create(4, Format('the archive needs a newer ' +
+        'OSREP (extension %d)', [LongWord(Buf[P]) + LongWord(Buf[P + 1]) shl 8]));
+    Inc(P, 8 + N);
+  end;
+  Inc(Pos, Int64(Size) + 8);
+end;
+
+{ statsize: v7 has no records; in v8 it is the size of the patches, which has
+  a limit so that a small block cannot ask for much memory }
+procedure TArchiveReader.CheckPatchBytes(I: Int64; const BH: TBlockHeader);
+begin
+  if BH.LiteralBytes > BH.OrigSize then
+    DataError(Format('block %d: more literals than bytes', [I]));
+  if not FIsV8 then
+  begin
+    if BH.StatSize <> 0 then
+      DataError(Format('block %d: v7 block with records', [I]));
+  end
+  else if QWord(BH.StatSize) >
+     2 * QWord(BH.OrigSize - BH.LiteralBytes) + 10 then
+    DataError(Format('block %d: too many patch bytes', [I]));
 end;
 
 { v7 match table: match_count u64, then match_count gaps, lengths and
@@ -716,6 +776,12 @@ var
   Crc: LongWord;
   MatchesLeft: Boolean;
   K, Run, LitPos, SrcOff, DstOff, L, Chunk, Off: SizeInt;
+  { v8: the patches of the block.  Patches is how many are left, SkipLeft
+    the matched bytes before the next one }
+  Pat: TBytes;
+  MaxPat: QWord;
+  Patches, SkipLeft: QWord;
+  SkipPos, ValPos, PatW: SizeInt;
   NextStep: Int64;
   BlockEnds: array of QWord;
 
@@ -763,8 +829,76 @@ var
         Inc(Fb);
       end;
     end;
-    Result := Peak * PageSize + MaxOrig + QWord(NPages) * 32 +
+    Result := Peak * PageSize + MaxOrig + MaxPat + QWord(NPages) * 32 +
       QWord(NBuckets) * 8;
+  end;
+
+  function PatVarint(var At: SizeInt): QWord;
+  var
+    B: Byte;
+    Sh: Integer;
+  begin
+    Result := 0;
+    Sh := 0;
+    repeat
+      if At >= Length(Pat) then
+        DataError(Format('block %d: the patches end too soon', [I]));
+      B := Pat[At];
+      Inc(At);
+      if (Sh = 63) and (B > 1) then
+        DataError(Format('block %d: bad varint in the patches', [I]));
+      Result := Result or (QWord(B and $7F) shl Sh);
+      Inc(Sh, 7);
+    until B < $80;
+  end;
+
+  { reads the patch area and leaves the first skip in SkipLeft }
+  procedure StartPatches(Size: SizeInt);
+  var
+    X: QWord;
+  begin
+    Patches := 0;
+    SkipLeft := 0;
+    Pat := nil;
+    if Size = 0 then
+      Exit;
+    SetLength(Pat, Size);
+    if not Lit.ReadBytes(Pat[0], Size, Crc) then
+      DataError(Format('block %d: payload past end of block area', [I]));
+    SkipPos := 0;
+    Patches := PatVarint(SkipPos);
+    { a skip and a value take a byte each, or more }
+    if (Patches = 0) or (Patches > QWord(Size - SkipPos) div 2) then
+      DataError(Format('block %d: bad patch count', [I]));
+    ValPos := SkipPos;
+    X := Patches;
+    while X > 0 do
+    begin
+      PatVarint(ValPos);
+      Dec(X);
+    end;
+    SkipLeft := PatVarint(SkipPos);
+  end;
+
+  { the W bytes at BlkP + At are the source's: adds the next value }
+  procedure ApplyPatch(At, W: SizeInt);
+  var
+    T: SizeInt;
+    C: LongWord;
+  begin
+    if ValPos + W > Length(Pat) then
+      DataError(Format('block %d: the patches end too soon', [I]));
+    C := 0;
+    for T := 0 to W - 1 do
+    begin
+      C := C + BlkP[At + T] + Pat[ValPos + T];
+      BlkP[At + T] := Byte(C and $FF);
+      C := C shr 8;
+    end;
+    Inc(ValPos, W);
+    Dec(Patches);
+    if Patches > 0 then
+      SkipLeft := PatVarint(SkipPos);
   end;
 
   procedure FreeAllPages;
@@ -789,6 +923,7 @@ begin
   SetLength(Buf, OsrepBlockHeaderSize);
   P := 0;
   MaxOrig := 0;
+  MaxPat := 0;
   SumLit := 0;
   for I := 1 to FHeader.BlockCount do
   begin
@@ -797,7 +932,14 @@ begin
     FStream.Position := Pos;
     ReadExact(FStream, Buf[0], OsrepBlockHeaderSize,
       Format('block %d header', [Int64(I)]));
-    PayloadLen := QWord(FHeader.HashSize) + QWord(GetU32LE(Buf, 0));
+    BH.LiteralBytes := GetU32LE(Buf, 0);
+    BH.OrigSize := GetU32LE(Buf, 4);
+    BH.StatSize := GetU32LE(Buf, 8);
+    CheckPatchBytes(Int64(I), BH);
+    if QWord(BH.StatSize) > MaxPat then
+      MaxPat := QWord(BH.StatSize);
+    PayloadLen := QWord(FHeader.HashSize) + QWord(BH.LiteralBytes) +
+      QWord(BH.StatSize);
     if PayloadLen > QWord(FDataEnd - Pos - OsrepBlockHeaderSize) then
       DataError(Format('block %d: payload past end of block area', [Int64(I)]));
     Inc(Pos, OsrepBlockHeaderSize + Int64(PayloadLen));
@@ -924,16 +1066,14 @@ begin
       BH.OrigSize := GetU32LE(Buf, 4);
       BH.StatSize := GetU32LE(Buf, 8);
       BH.BlockCrc := GetU32LE(Buf, 12);
-      if BH.StatSize <> 0 then
-        DataError(Format('block %d: v7 block with records', [I]));
-      if BH.LiteralBytes > BH.OrigSize then
-        DataError(Format('block %d: more literals than bytes', [I]));
+      CheckPatchBytes(Int64(I), BH);
       if QWord(BH.OrigSize) > FHeader.OriginalSize - BlockStart then
         DataError(Format('block %d: block extends past the original data', [I]));
       if (FMaxOutput > 0) and
          (BlockStart + QWord(BH.OrigSize) > FMaxOutput) then
         raise EOsrepError.Create(6, 'original size exceeds max_output');
-      PayloadLen := QWord(FHeader.HashSize) + QWord(BH.LiteralBytes);
+      PayloadLen := QWord(FHeader.HashSize) + QWord(BH.LiteralBytes) +
+        QWord(BH.StatSize);
       if PayloadLen > QWord(FDataEnd - Pos) then
         DataError(Format('block %d: payload past end of block area', [I]));
       Lit.Reset(Pos, Pos + Int64(PayloadLen));
@@ -942,6 +1082,7 @@ begin
       if FHeader.HashSize > 0 then
         if not Lit.ReadBytes(Digest[0], FHeader.HashSize, Crc) then
           DataError(Format('block %d: payload past end of block area', [I]));
+      StartPatches(SizeInt(BH.StatSize));
 
       BlockEnd := BlockStart + QWord(BH.OrigSize);
       if Target <> nil then
@@ -970,6 +1111,25 @@ begin
             RunEnd := BlockEnd;
           Run := SizeInt(RunEnd - P);
           SrcAbs := It.Src + (P - It.Dst);
+          { v8: up to the next patch, or the patch alone: copied from the
+            source like the rest, and then the value is added }
+          PatW := 0;
+          if Patches > 0 then
+            if SkipLeft = 0 then
+            begin
+              PatW := 4;
+              if PatW > Run then
+                PatW := Run;
+              if QWord(PatW) > It.Dst - It.Src then
+                PatW := SizeInt(It.Dst - It.Src);
+              Run := PatW;
+            end
+            else
+            begin
+              if QWord(Run) > SkipLeft then
+                Run := SizeInt(SkipLeft);
+              Dec(SkipLeft, QWord(Run));
+            end;
           DstOff := K;
           L := Run;
           { in place: the part before this block is already in Target }
@@ -1010,6 +1170,8 @@ begin
               for J := 0 to L - 1 do
                 BlkP[DstOff + J] := BlkP[SrcOff + J];
           end;
+          if PatW > 0 then
+            ApplyPatch(K, PatW);
         end
         else
         begin
@@ -1027,6 +1189,8 @@ begin
       end;
       if LitPos <> SizeInt(BH.LiteralBytes) then
         DataError(Format('block %d: literal bytes left over', [I]));
+      if (Patches > 0) or ((Length(Pat) > 0) and (ValPos <> Length(Pat))) then
+        DataError(Format('block %d: patches left over', [I]));
 
       if Crc <> BH.BlockCrc then
         DataError(Format('block %d: CRC mismatch', [I]));
@@ -2136,6 +2300,8 @@ begin
     PutU32LE(CrcBytes, 0, BH.BlockCrc);
     BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
 
+    if FIsV7 then
+      CheckPatchBytes(Int64(I), BH);
     Inc(SumOrig, QWord(BH.OrigSize));
     Inc(SumStat, QWord(BH.StatSize));
   end;
@@ -2146,13 +2312,8 @@ begin
   if SumOrig <> FHeader.OriginalSize then
     DataError(Format('original size mismatch: header %d, blocks %d',
       [FHeader.OriginalSize, SumOrig]));
-  if FIsV7 then
-  begin
-    { v7 blocks hold no records; stat_size is the match table's size }
-    if SumStat <> 0 then
-      DataError('v7 block with records');
-  end
-  else if SumStat <> FFooter.StatSize then
+  { v7 and v8: stat_size is the match table's size }
+  if (not FIsV7) and (SumStat <> FFooter.StatSize) then
     DataError(Format('stat size mismatch: footer %d, blocks %d',
       [FFooter.StatSize, SumStat]));
   if BlocksCrc <> FFooter.BlocksCrc then

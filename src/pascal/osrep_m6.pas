@@ -508,13 +508,13 @@ begin
         Exit;
       if IsV6(Src, SrcLen) then
       begin
-        LastErr := 'a v6 stream: this unit reads v7 (-m6) only';
+        LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
         Exit(OSREP_M6_E_VERSION);
       end;
       R.ReadInfo(Info);
-      if R.Header.Version <> OsrepVersionV7 then
+      if not (R.Header.Version in [OsrepVersionV7, OsrepVersionV8]) then
       begin
-        LastErr := 'not a v7 stream';
+        LastErr := 'not a v7 or v8 stream';
         Exit(OSREP_M6_E_VERSION);
       end;
       OrigLen := R.Header.OriginalSize;
@@ -545,7 +545,7 @@ begin
         Exit;
       if IsV6(Src, SrcLen) then
       begin
-        LastErr := 'a v6 stream: this unit reads v7 (-m6) only';
+        LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
         Exit(OSREP_M6_E_VERSION);
       end;
       R.DecodeToMemory(Dst, DstLen);
@@ -556,7 +556,7 @@ begin
         Result := FromException(E);
         if Pos('not the original size', E.Message) > 0 then
           Result := OSREP_M6_E_DST
-        else if Pos('not a v7 stream', E.Message) > 0 then
+        else if Pos('not a v7 or v8 stream', E.Message) > 0 then
           Result := OSREP_M6_E_VERSION;
       end;
       on E: Exception do

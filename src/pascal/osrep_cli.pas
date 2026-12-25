@@ -101,6 +101,7 @@ type
     MinMatchArg, AlignArg: LongWord;  { -l and --align, 0 = not given }
     DupMode: Boolean;
     MethodGiven: Boolean;
+    BlockGiven: Boolean;
     TempDir: string;
     { the output being written: a new file, the temporary name of one that
       replaces OutFinal, or neither ('': stdout, a device, a pipe) }
@@ -341,7 +342,7 @@ begin
     (A.MTimeNs <> B.MTimeNs);
 end;
 
-{ the first bytes of an OSREP archive (v6 or v7) }
+{ the first bytes of an OSREP archive (v6, v7 or v8) }
 function LooksLikeArchive(P: PByte; N: SizeInt): Boolean;
 var
   M: LongWord;
@@ -351,7 +352,8 @@ begin
     Exit;
   M := LongWord(P[0]) or (LongWord(P[1]) shl 8) or (LongWord(P[2]) shl 16) or
     (LongWord(P[3]) shl 24);
-  Result := (M = OsrepMagicHeader) or (M = OsrepMagicHeaderV7);
+  Result := (M = OsrepMagicHeader) or (M = OsrepMagicHeaderV7) or
+    (M = OsrepMagicHeaderV8);
 end;
 
 function StdHandle(N: Integer): THandle;
@@ -557,11 +559,13 @@ begin
   Say('  osrep -i <archive>');
   Say('  osrep --version');
   Say('methods: -m6 long range, format v7 (default); -m0..-m5 block LZ, v6');
+  Say('         -m7 as -m6, and repeats with changes inside (versions of a');
+  Say('         program); format v8, EXPERIMENTAL: not frozen yet');
   Say('encode options:');
   Say('  -bN      block size, N MB, or with kb/mb/gb, or bytes with b');
-  Say('           (default 8mb; at least 4kb)');
-  Say('  -lN      minimum match length (default 512 with -m6, 4 with -m0..-m5;');
-  Say('           -m6 -l32 --align=1 without a backend)');
+  Say('           (default 8mb, 32mb with -m7; at least 4kb)');
+  Say('  -lN      minimum match length (default 512 with -m6, 128 with -m7,');
+  Say('           4 with -m0..-m5; -m6 -l32 --align=1 without a backend)');
   Say('  -cN      hash insertion stride (default 1)');
   Say('  -aN[/M]  hash chain depth (default 16)');
   Say('  -tN      encoder threads (default auto, up to 8)');
@@ -883,7 +887,7 @@ var
     Passes: QWord;
   begin
     Passes := 1;
-    if EncOptions.Method = 6 then
+    if EncOptions.Method in [6, 7] then
       Passes := 3;
     EncDone := 0;
     if Verbose > 0 then
@@ -1091,7 +1095,8 @@ begin
         Verbose := Ord(A[3]) - Ord('0');
     end
     else if (A = '-m0') or (A = '-m1') or (A = '-m2') or (A = '-m3') or
-            (A = '-m4') or (A = '-m5') or (A = '-m6') or (A = '-mx') or
+            (A = '-m4') or (A = '-m5') or (A = '-m6') or (A = '-m7') or
+            (A = '-mx') or
             ((Length(A) = 4) and (A[3] in ['0'..'5']) and (A[4] in ['f', 'o'])) then
     begin
       if MethodGiven then
@@ -1149,6 +1154,7 @@ begin
       if N < 4096 then
         CmdError('-b block size below 4 KiB: ' + A);
       EncOptions.BlockSize := N;
+      BlockGiven := True;
       EncOptionsUsed := True;
     end
     else if (Copy(A, 1, 2) = '-l') and NumberAfter(A, 3) then
@@ -1285,7 +1291,7 @@ begin
      ((Length(PosArgs) > 1) and (PosArgs[1] = '-'))) then
     CmdError('-delete needs a named input and a named output (not -)');
   if (Mode <> 'encode') and EncOptionsUsed then
-    CmdError('encoder options require an encode mode (-m0..-m6)');
+    CmdError('encoder options require an encode mode (-m0..-m7)');
   { The default method is -m6 (long range, v7); -dup alone, which -m6 does
     not combine with, keeps the old default -m3. }
   if not MethodGiven then
@@ -1293,6 +1299,9 @@ begin
       EncOptions.Method := 3
     else
       EncOptions.Method := 6;
+  { the patches of -m7 are stored by block and compress better in few }
+  if (EncOptions.Method = 7) and not BlockGiven then
+    EncOptions.BlockSize := OsrepNearBlockSize;
   if (WindowArg > 0) and (Backend <> 'xz') and (Backend <> 'zstd') then
     CmdError('--window goes with --for=xz or --for=zstd');
   if Backend <> '' then

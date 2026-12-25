@@ -17,7 +17,7 @@ NAME=osrep-unit-$VER
 D=$OUT/$NAME
 rm -rf "$D"
 mkdir -p "$D/src/pascal" "$D/src/c" "$D/obj"
-UNITS="osrep_m6 osrep_cli osrep_encoder osrep_decoder osrep_dedup osrep_tempfile osrep_format osrep_crc osrep_vhash osrep_aes"
+UNITS="osrep_m6 osrep_cli osrep_encoder osrep_near osrep_decoder osrep_dedup osrep_tempfile osrep_format osrep_crc osrep_vhash osrep_aes"
 CSRC="osrep_lr osrep_match osrep_cdc osrep_vhash_nh osrep_crc_native"
 for u in $UNITS; do cp "$ROOT/src/pascal/$u.pas" "$D/src/pascal/"; done
 for c in $CSRC; do cp "$ROOT/src/c/$c.c" "$D/src/c/"; done

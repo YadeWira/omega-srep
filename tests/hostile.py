@@ -108,9 +108,8 @@ def cases():
         yield 'v6-' + name, with_digest(i, d), 4, 4, 7, text + name
     # later formats: whatever follows the magic
     newer = 'written by a newer OSREP (format v%d)'
-    for v in (8, 9):
-        yield 'v%d' % v, b'OSR%d' % v + v7(5, [], [(5, b'hello')])[4:], 4, 4, 5, newer % v
-    yield 'v8-short', b'OSR8\x08', 4, 4, 5, newer % 8
+    yield 'v9', b'OSR9' + v7(5, [], [(5, b'hello')])[4:], 4, 4, 5, newer % 9
+    yield 'v9-short', b'OSR9\x09', 4, 4, 5, newer % 9
     later = bytearray(v7(5, [], [(5, b'hello')]))
     later[4] = 8
     yield 'v7-version-8', bytes(later), 4, 4, 5, 'unsupported version 8'

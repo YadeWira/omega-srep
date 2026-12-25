@@ -13,7 +13,7 @@ interface
 
 uses
   {$ifdef unix}BaseUnix,{$endif} SysUtils, Classes, osrep_crc, osrep_format,
-  osrep_vhash;
+  osrep_near, osrep_vhash;
 
 type
   TEncoderOptions = record
@@ -78,10 +78,6 @@ function OsrepMatchFind(Data: Pointer; N: SizeUInt; MinMatch, ChainDepth,
 {$endif}
 
 type
-  TLrMatch = record
-    Src, Dst, Len: QWord;
-  end;
-  TLrMatchArray = array of TLrMatch;
   PLrMatch = ^TLrMatch;
 
   { what the finder gives back, and where it reads from }
@@ -1652,7 +1648,10 @@ end;
   (spec/format-v7.md): the whole match table first, in destination order
   and in three varint columns, then blocks that hold only literals.  The
   input is read twice (the finder, then the blocks), so it has to be
-  seekable; it is never all in memory. }
+  seekable; it is never all in memory.
+
+  -m7 is the same with near matches (osrep_near.pas): it writes format v8
+  (spec/format-v8.md), where the blocks also hold the patches. }
 procedure EncodeLongRange(InStream, OutStream: TStream;
   const Opt: TEncoderOptions; BSize: QWord; HashId, HashSize: Byte);
 var
@@ -1671,13 +1670,84 @@ var
   LitBuf: TBytes;
   LitLen: SizeInt;
   HashCtx: TVhashContext;
+  Near: Boolean;
+  Cache: TInputCache;
+  Skips, Values: TByteBuffer;
+  PatchCount, SkipRun: QWord;
+  PatchHdr: TByteBuffer;
+  PatchLen: SizeInt;
+  Ext: array[0..7] of Byte;
+
+  { the patches of the part of match M that lies in [Q, QEnd), a part of the
+    current block }
+  procedure AddPatches(const M: TLrMatch; Q, QEnd: QWord);
+  var
+    A, B: PByte;
+    Dist, X, Y: QWord;
+    N, J, Z, W, T: SizeInt;
+    Old: array[0..3] of Byte;
+  begin
+    Dist := M.Dst - M.Src;
+    while Q < QEnd do
+    begin
+      A := @Block[SizeInt(Q - BS)];
+      B := Cache.Fwd(Q - Dist, N);
+      if QWord(N) > QEnd - Q then
+        N := SizeInt(QEnd - Q);
+      J := 0;
+      while J < N do
+      begin
+        Z := J;
+        while (J + 8 <= N) and
+              (unaligned(PQWord(A + J)^) = unaligned(PQWord(B + J)^)) do
+          Inc(J, 8);
+        while (J < N) and (A[J] = B[J]) do
+          Inc(J);
+        Inc(SkipRun, QWord(J - Z));
+        if J >= N then
+          Break;
+        W := 4;
+        if QWord(W) > QEnd - Q - QWord(J) then
+          W := SizeInt(QEnd - Q - QWord(J));
+        if QWord(W) > Dist then
+          W := SizeInt(Dist);
+        Cache.Read(Q + QWord(J) - Dist, @Old[0], W);
+        X := 0;
+        Y := 0;
+        for T := W - 1 downto 0 do
+        begin
+          X := X shl 8 + A[J + T];
+          Y := Y shl 8 + Old[T];
+        end;
+        X := (X + (QWord(1) shl 32)) - Y;
+        for T := 0 to W - 1 do
+          Values.AddByte(Byte(X shr (8 * T)));
+        AddVarint(Skips, SkipRun);
+        SkipRun := 0;
+        Inc(PatchCount);
+        Inc(J, W);
+        { the patch may have gone past this piece of the source, and Read
+          may have dropped it }
+        Break;
+      end;
+      Inc(Q, QWord(J));
+    end;
+  end;
+
 begin
   HashCtx.Ready := False;
+  Near := Opt.Method = 7;
+  Cache := nil;
   InSize := QWord(InStream.Size);
 
   MinLen := Opt.MinMatch;
   if MinLen < 32 then
-    MinLen := OsrepLrDefaultMinMatch;
+    if Near then
+      MinLen := NearDefaultMinMatch
+    else
+      MinLen := OsrepLrDefaultMinMatch;
+  if Near and ((Opt.LrShort > 0) or (Opt.LrRep > 0)) then
+    raise EOsrepError.Create(2, '-m7 has no settings for a backend');
   if (Opt.LrShort > MinLen) or ((Opt.LrShort > 0) and (Opt.LrShort < 16)) or
      ((Opt.LrRep > 0) and (Opt.LrRep < 8)) or
      (((Opt.LrShort > 0) or (Opt.LrRep > 0)) and (Opt.LrShortAlign = 0)) then
@@ -1693,142 +1763,210 @@ begin
   LrThreads := OsrepLrThreadCount(Opt.Threads);
   Matches := LrFindMatches(InStream, InSize, MinLen, Win, Step, Opt,
     LrThreads);
-
-  if InSize = 0 then
-    BlockCountQ := 0
-  else
-    BlockCountQ := (InSize + BSize - 1) div BSize;
-  if BlockCountQ > QWord(High(LongWord)) then
-    raise EOsrepError.Create(2, 'too many blocks');
-
-  SetLength(Hdr, OsrepHeaderSize);
-  PutU32LE(Hdr, 0, OsrepMagicHeaderV7);
-  Hdr[4] := OsrepVersionV7;
-  Hdr[5] := 0;
-  Hdr[6] := HashId;
-  Hdr[7] := HashSize;
-  PutU32LE(Hdr, 8, LongWord(BSize));
-  PutU32LE(Hdr, 12, LongWord(BlockCountQ));
-  PutU64LE(Hdr, 16, InSize);
-  PutU32LE(Hdr, 24, Crc32C(Hdr, 0, 24));
-  OutStream.WriteBuffer(Hdr[0], Length(Hdr));
-  if Opt.UseHash then
-    OutStream.WriteBuffer(Opt.Seed[0], 32);
-
-  { the match table: count, then the gap, length and distance columns, each
-    a run of LEB128 varints }
-  TabBuf.Init;
-  for I := 0 to 7 do
-    TabBuf.AddByte(Byte(QWord(Length(Matches)) shr (8 * I)));
-  for Col := 0 to 2 do
-  begin
-    PrevEnd := 0;
-    for I := 0 to High(Matches) do
+  try
+    if Near then
     begin
-      case Col of
-        0: AddVarint(TabBuf, Matches[I].Dst - PrevEnd);
-        1: AddVarint(TabBuf, Matches[I].Len);
-      else
-        AddVarint(TabBuf, Matches[I].Dst - Matches[I].Src);
-      end;
-      PrevEnd := Matches[I].Dst + Matches[I].Len;
+      Cache := TInputCache.Create(InStream, InSize, NearCacheSize);
+      NearMatches(Cache, Matches, MinLen, Opt.Align);
     end;
-  end;
-  for I := 0 to 3 do
-    TabBuf.AddByte(0);
-  Tab := TabBuf.Finish;
-  TableSize := QWord(Length(Tab));
-  PutU32LE(Tab, SizeInt(TableSize) - 4, Crc32C(Tab, 0, SizeInt(TableSize) - 4));
-  StreamWriteAll(OutStream, @Tab[0], QWord(Length(Tab)));
-  Tab := nil;
 
-  InStream.Position := 0;
-  if BlockCountQ > 0 then
-  begin
-    if BSize > InSize then
-      SetLength(Block, MemLen(InSize))
+    if InSize = 0 then
+      BlockCountQ := 0
     else
-      SetLength(Block, MemLen(BSize));
-    SetLength(LitBuf, Length(Block));
-  end;
-  BlocksCrc := 0;
-  OsrepStep(3, 3, 0, InSize);
-  DI := 0;
-  K := 0;
-  while K < BlockCountQ do
-  begin
-    BS := K * BSize;
-    Inc(K);
-    BE := BS + BSize;
-    if BE > InSize then
-      BE := InSize;
-    InStream.ReadBuffer(Block[0], SizeInt(BE - BS));
-    { literals: the bytes of this block no match destination covers, into
-      one buffer for every block (a block's literals fit in a block) }
-    LitLen := 0;
-    Pos := BS;
-    if (DI > 0) and (Matches[DI - 1].Dst + Matches[DI - 1].Len > Pos) then
-      Pos := Matches[DI - 1].Dst + Matches[DI - 1].Len;
-    if Pos > BE then
-      Pos := BE;
-    while (DI < Length(Matches)) and (Matches[DI].Dst < BE) do
-    begin
-      if Matches[DI].Dst > Pos then
-      begin
-        Move(Block[SizeInt(Pos - BS)], LitBuf[LitLen],
-          SizeInt(Matches[DI].Dst - Pos));
-        Inc(LitLen, SizeInt(Matches[DI].Dst - Pos));
-      end;
-      E := Matches[DI].Dst + Matches[DI].Len;
-      if E > Pos then
-        Pos := E;
-      Inc(DI);
-    end;
-    if Pos > BE then
-      Pos := BE;
-    if Pos < BE then
-    begin
-      Move(Block[SizeInt(Pos - BS)], LitBuf[LitLen], SizeInt(BE - Pos));
-      Inc(LitLen, SizeInt(BE - Pos));
-    end;
+      BlockCountQ := (InSize + BSize - 1) div BSize;
+    if BlockCountQ > QWord(High(LongWord)) then
+      raise EOsrepError.Create(2, 'too many blocks');
 
-    Digest := nil;
+    SetLength(Hdr, OsrepHeaderSize);
+    if Near then
+    begin
+      PutU32LE(Hdr, 0, OsrepMagicHeaderV8);
+      Hdr[4] := OsrepVersionV8;
+    end
+    else
+    begin
+      PutU32LE(Hdr, 0, OsrepMagicHeaderV7);
+      Hdr[4] := OsrepVersionV7;
+    end;
+    Hdr[5] := 0;
+    Hdr[6] := HashId;
+    Hdr[7] := HashSize;
+    PutU32LE(Hdr, 8, LongWord(BSize));
+    PutU32LE(Hdr, 12, LongWord(BlockCountQ));
+    PutU64LE(Hdr, 16, InSize);
+    PutU32LE(Hdr, 24, Crc32C(Hdr, 0, 24));
+    OutStream.WriteBuffer(Hdr[0], Length(Hdr));
     if Opt.UseHash then
-      if not Vhash128Keyed(HashCtx, Opt.Seed, Block, 0, SizeInt(BE - BS), Digest) then
-        raise EOsrepError.Create(3, 'encoder: VHASH failed');
-    { the payload is the digest, then the literals; its CRC goes in the
-      block header before it }
-    Crc := 0;
-    if Length(Digest) > 0 then
-      Crc := Crc32CUpdate(Crc, Digest[0], PtrUInt(Length(Digest)));
-    if LitLen > 0 then
-      Crc := Crc32CUpdate(Crc, LitBuf[0], PtrUInt(LitLen));
-    SetLength(BlockHdr, OsrepBlockHeaderSize);
-    PutU32LE(BlockHdr, 0, LongWord(LitLen));
-    PutU32LE(BlockHdr, 4, LongWord(BE - BS));
-    PutU32LE(BlockHdr, 8, 0);
-    PutU32LE(BlockHdr, 12, Crc);
-    OutStream.WriteBuffer(BlockHdr[0], Length(BlockHdr));
-    if Length(Digest) > 0 then
-      OutStream.WriteBuffer(Digest[0], Length(Digest));
-    if LitLen > 0 then
-      StreamWriteAll(OutStream, @LitBuf[0], QWord(LitLen));
-    PutU32LE(CrcBytes, 0, Crc);
-    BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
-    if Opt.Progress <> nil then
-      Inc(Opt.Progress^, BE - BS);
-    OsrepStep(3, 3, BE, InSize);
-  end;
+      OutStream.WriteBuffer(Opt.Seed[0], 32);
+    if Near then
+    begin
+      { no extensions: the size and the CRC }
+      FillChar(Ext, SizeOf(Ext), 0);
+      PutU32LE(Ext, 4, Crc32CUpdate(0, Ext[0], 4));
+      OutStream.WriteBuffer(Ext[0], SizeOf(Ext));
+    end;
 
-  SetLength(Ftr, OsrepFooterSize);
-  PutU32LE(Ftr, 0, OsrepMagicFooter);
-  PutU32LE(Ftr, 4, LongWord(BlockCountQ));
-  PutU64LE(Ftr, 8, TableSize);
-  PutU64LE(Ftr, 16, 0);
-  PutU32LE(Ftr, 24, 0);
-  PutU32LE(Ftr, 28, BlocksCrc);
-  PutU32LE(Ftr, 32, Crc32C(Ftr, 0, 32));
-  OutStream.WriteBuffer(Ftr[0], Length(Ftr));
+    { the match table: count, then the gap, length and distance columns, each
+      a run of LEB128 varints }
+    TabBuf.Init;
+    for I := 0 to 7 do
+      TabBuf.AddByte(Byte(QWord(Length(Matches)) shr (8 * I)));
+    for Col := 0 to 2 do
+    begin
+      PrevEnd := 0;
+      for I := 0 to High(Matches) do
+      begin
+        case Col of
+          0: AddVarint(TabBuf, Matches[I].Dst - PrevEnd);
+          1: AddVarint(TabBuf, Matches[I].Len);
+        else
+          AddVarint(TabBuf, Matches[I].Dst - Matches[I].Src);
+        end;
+        PrevEnd := Matches[I].Dst + Matches[I].Len;
+      end;
+    end;
+    for I := 0 to 3 do
+      TabBuf.AddByte(0);
+    Tab := TabBuf.Finish;
+    TableSize := QWord(Length(Tab));
+    PutU32LE(Tab, SizeInt(TableSize) - 4, Crc32C(Tab, 0, SizeInt(TableSize) - 4));
+    StreamWriteAll(OutStream, @Tab[0], QWord(Length(Tab)));
+    Tab := nil;
+
+    InStream.Position := 0;
+    if BlockCountQ > 0 then
+    begin
+      if BSize > InSize then
+        SetLength(Block, MemLen(InSize))
+      else
+        SetLength(Block, MemLen(BSize));
+      SetLength(LitBuf, Length(Block));
+    end;
+    Skips.Init;
+    Values.Init;
+    PatchHdr.Init;
+    BlocksCrc := 0;
+    OsrepStep(3, 3, 0, InSize);
+    DI := 0;
+    K := 0;
+    while K < BlockCountQ do
+    begin
+      BS := K * BSize;
+      Inc(K);
+      BE := BS + BSize;
+      if BE > InSize then
+        BE := InSize;
+      { the cache of -m7 reads the same stream }
+      InStream.Position := Int64(BS);
+      InStream.ReadBuffer(Block[0], SizeInt(BE - BS));
+      PatchCount := 0;
+      PatchLen := 0;
+      if Near then
+      begin
+        Skips.Len := 0;
+        Values.Len := 0;
+        SkipRun := 0;
+        if (DI > 0) and (Matches[DI - 1].Dst + Matches[DI - 1].Len > BS) then
+        begin
+          E := Matches[DI - 1].Dst + Matches[DI - 1].Len;
+          if E > BE then
+            E := BE;
+          AddPatches(Matches[DI - 1], BS, E);
+        end;
+      end;
+      { literals: the bytes of this block no match destination covers, into
+        one buffer for every block (a block's literals fit in a block) }
+      LitLen := 0;
+      Pos := BS;
+      if (DI > 0) and (Matches[DI - 1].Dst + Matches[DI - 1].Len > Pos) then
+        Pos := Matches[DI - 1].Dst + Matches[DI - 1].Len;
+      if Pos > BE then
+        Pos := BE;
+      while (DI < Length(Matches)) and (Matches[DI].Dst < BE) do
+      begin
+        if Matches[DI].Dst > Pos then
+        begin
+          Move(Block[SizeInt(Pos - BS)], LitBuf[LitLen],
+            SizeInt(Matches[DI].Dst - Pos));
+          Inc(LitLen, SizeInt(Matches[DI].Dst - Pos));
+        end;
+        E := Matches[DI].Dst + Matches[DI].Len;
+        if E > Pos then
+          Pos := E;
+        if Near then
+        begin
+          if E > BE then
+            E := BE;
+          AddPatches(Matches[DI], Matches[DI].Dst, E);
+        end;
+        Inc(DI);
+      end;
+      if Pos > BE then
+        Pos := BE;
+      if Pos < BE then
+      begin
+        Move(Block[SizeInt(Pos - BS)], LitBuf[LitLen], SizeInt(BE - Pos));
+        Inc(LitLen, SizeInt(BE - Pos));
+      end;
+
+      Digest := nil;
+      if Opt.UseHash then
+        if not Vhash128Keyed(HashCtx, Opt.Seed, Block, 0, SizeInt(BE - BS), Digest) then
+          raise EOsrepError.Create(3, 'encoder: VHASH failed');
+      PatchHdr.Len := 0;
+      if PatchCount > 0 then
+      begin
+        AddVarint(PatchHdr, PatchCount);
+        PatchLen := PatchHdr.Len + Skips.Len + Values.Len;
+      end;
+      { the payload is the digest, the patches and the literals; its CRC goes in the
+        block header before it }
+      Crc := 0;
+      if Length(Digest) > 0 then
+        Crc := Crc32CUpdate(Crc, Digest[0], PtrUInt(Length(Digest)));
+      if PatchCount > 0 then
+      begin
+        Crc := Crc32CUpdate(Crc, PatchHdr.Data[0], PtrUInt(PatchHdr.Len));
+        Crc := Crc32CUpdate(Crc, Skips.Data[0], PtrUInt(Skips.Len));
+        Crc := Crc32CUpdate(Crc, Values.Data[0], PtrUInt(Values.Len));
+      end;
+      if LitLen > 0 then
+        Crc := Crc32CUpdate(Crc, LitBuf[0], PtrUInt(LitLen));
+      SetLength(BlockHdr, OsrepBlockHeaderSize);
+      PutU32LE(BlockHdr, 0, LongWord(LitLen));
+      PutU32LE(BlockHdr, 4, LongWord(BE - BS));
+      PutU32LE(BlockHdr, 8, LongWord(PatchLen));
+      PutU32LE(BlockHdr, 12, Crc);
+      OutStream.WriteBuffer(BlockHdr[0], Length(BlockHdr));
+      if Length(Digest) > 0 then
+        OutStream.WriteBuffer(Digest[0], Length(Digest));
+      if PatchCount > 0 then
+      begin
+        StreamWriteAll(OutStream, @PatchHdr.Data[0], QWord(PatchHdr.Len));
+        StreamWriteAll(OutStream, @Skips.Data[0], QWord(Skips.Len));
+        StreamWriteAll(OutStream, @Values.Data[0], QWord(Values.Len));
+      end;
+      if LitLen > 0 then
+        StreamWriteAll(OutStream, @LitBuf[0], QWord(LitLen));
+      PutU32LE(CrcBytes, 0, Crc);
+      BlocksCrc := Crc32CUpdate(BlocksCrc, CrcBytes[0], 4);
+      if Opt.Progress <> nil then
+        Inc(Opt.Progress^, BE - BS);
+      OsrepStep(3, 3, BE, InSize);
+    end;
+
+    SetLength(Ftr, OsrepFooterSize);
+    PutU32LE(Ftr, 0, OsrepMagicFooter);
+    PutU32LE(Ftr, 4, LongWord(BlockCountQ));
+    PutU64LE(Ftr, 8, TableSize);
+    PutU64LE(Ftr, 16, 0);
+    PutU32LE(Ftr, 24, 0);
+    PutU32LE(Ftr, 28, BlocksCrc);
+    PutU32LE(Ftr, 32, Crc32C(Ftr, 0, 32));
+    OutStream.WriteBuffer(Ftr[0], Length(Ftr));
+  finally
+    Cache.Free;
+  end;
 end;
 
 procedure EncodeToStream(InStream, OutStream: TStream;
@@ -1875,10 +2013,10 @@ begin
     HashSize := 0;
   end;
 
-  if Opt.Method = 6 then
+  if (Opt.Method = 6) or (Opt.Method = 7) then
   begin
     if Length(Meta) > 0 then
-      raise EOsrepError.Create(2, '-m6 does not combine with -dup');
+      raise EOsrepError.Create(2, '-m6 and -m7 do not combine with -dup');
     EncodeLongRange(InStream, OutStream, Opt, Opt.BlockSize, HashId, HashSize);
     Exit;
   end;

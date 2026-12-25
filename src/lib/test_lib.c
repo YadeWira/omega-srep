@@ -181,7 +181,7 @@ static void error_paths(void) {
       ((unsigned char *)arc)[4] = 7;
       rc = osrep_decompress(arc, arcn, &out, &outn, &o);
       check(rc == OSREP_E_VERSION, "a newer version is E_VERSION", "");
-      ((unsigned char *)arc)[3] = '8';
+      ((unsigned char *)arc)[3] = '9';
       rc = osrep_decompress(arc, arcn, &out, &outn, &o);
       check(rc == OSREP_E_VERSION, "a later magic is E_VERSION",
             osrep_last_error());

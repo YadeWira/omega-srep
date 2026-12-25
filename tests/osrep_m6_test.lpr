@@ -483,10 +483,10 @@ begin
   T[0] := Ord('O'); T[1] := Ord('S'); T[2] := Ord('R'); T[3] := Ord('6');
   Check(OsrepM6OrigSize(@T[0], 64, Orig) = OSREP_M6_E_VERSION, 'v6 header');
   { and so is the magic of a later format }
-  T[3] := Ord('8');
-  Check(OsrepM6OrigSize(@T[0], 64, Orig) = OSREP_M6_E_VERSION, 'v8 header');
-  Check(OsrepM6Decode(@T[0], 64, @T[0], 64) = OSREP_M6_E_VERSION, 'v8 decode');
-  Check(Pos('newer OSREP', OsrepM6LastError) > 0, 'v8 message');
+  T[3] := Ord('9');
+  Check(OsrepM6OrigSize(@T[0], 64, Orig) = OSREP_M6_E_VERSION, 'v9 header');
+  Check(OsrepM6Decode(@T[0], 64, @T[0], 64) = OSREP_M6_E_VERSION, 'v9 decode');
+  Check(Pos('newer OSREP', OsrepM6LastError) > 0, 'v9 message');
   Check(OsrepM6ErrorText(OSREP_M6_E_DST) <> '', 'error text');
 
   { the same stream for any thread budget, and EncMem grows with it }
