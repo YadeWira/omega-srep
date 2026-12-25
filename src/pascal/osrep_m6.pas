@@ -102,9 +102,13 @@ function OsrepM6Bound(SrcLen: QWord; const P: TOsrepM6Params): QWord;
 { the most memory OsrepM6Encode allocates for SrcLen bytes, besides Src and
   Dst (a bound: the match list is counted at its largest) }
 function OsrepM6EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
-{ the most memory OsrepM6Decode allocates besides the stream and Dst }
+{ the most memory OsrepM6Decode allocates besides the stream and Dst, for a
+  v7 stream (OsrepM6Encode) with blocks of BlockSize }
 function OsrepM6DecMem(Digest: Boolean = False;
   BlockSize: LongWord = OSREP_M6_BLOCK_DEFAULT): QWord;
+
+{ the same for a given stream, v7 or v8, from its block headers }
+function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
 
 function OsrepM6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
   out DstLen: QWord; const P: TOsrepM6Params): LongInt;
@@ -518,6 +522,41 @@ begin
         Exit(OSREP_M6_E_VERSION);
       end;
       OrigLen := R.Header.OriginalSize;
+      Result := OSREP_M6_OK;
+    except
+      on E: Exception do
+        Result := FromException(E);
+    end;
+  finally
+    R.Free;
+    S.Free;
+  end;
+end;
+
+function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
+var
+  S: TPtrStream;
+  R: TArchiveReader;
+  Orig, Patches: QWord;
+begin
+  Mem := 0;
+  LastErr := '';
+  S := nil;
+  R := nil;
+  try
+    try
+      Result := OpenReader(Src, SrcLen, S, R);
+      if Result <> OSREP_M6_OK then
+        Exit;
+      if IsV6(Src, SrcLen) then
+      begin
+        LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
+        Exit(OSREP_M6_E_VERSION);
+      end;
+      R.LargestBlock(Orig, Patches);
+      Mem := OsrepM6DecMem(False) + Patches;
+      if R.Header.HashSize > 0 then
+        Inc(Mem, Orig);
       Result := OSREP_M6_OK;
     except
       on E: Exception do

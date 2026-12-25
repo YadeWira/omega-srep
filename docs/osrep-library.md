@@ -169,7 +169,7 @@ funciones de memoria. Sin hacer (plan de L1): `osrep_compress_bound`,
   archivo válido y muy chico puede expandirse a varios GB: con datos que no son
   de confianza conviene poner `max_output`. No hay un límite de memoria como
   `-M`.
-- Un formato futuro (`OSR8`) da `OSREP_E_VERSION`; un digest no implementado,
+- Un formato futuro (`OSR9`) da `OSREP_E_VERSION`; un digest no implementado,
   `OSREP_E_UNSUPPORTED`.
 
 ### 2.0 Modo fragmentador/dedup (plan, no está en la librería)

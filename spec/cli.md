@@ -231,7 +231,8 @@ hash_size=N
 
 A program ended by a signal has the signal's own status; on Windows, 130.
 
-An archive in a later format (`OSR8`, `OSR9`) gives 4 and a message that says
+An archive in a later format (`OSR9`, or a v8 one with a critical extension)
+gives 4 and a message that says
 a newer OSREP wrote it; a digest type this version lacks also gives 4.
 
 ## `--version`

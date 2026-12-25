@@ -80,13 +80,13 @@ Those of v6 that apply (header, footer, CRCs, counts, sizes, digests), and:
 - a table under 12 bytes or that does not fit before the footer;
 - `table_crc` does not match;
 - `match_count` over `(stat_size - 12) / 3`, the most that fit;
-- a varint that is malformed or over 64 bits, or bytes between the last
+- a malformed varint (`payload.md` §1), or bytes between the last
   column and `table_crc`;
 - a match that breaks a rule above;
 - a block with `statsize != 0`, or with more literals than `origsize`;
 - literals missing or left over.
 
-A varint that is not minimal (`80 00`) is accepted.
+A varint that is not minimal (`80 00`) is accepted, up to 10 bytes.
 
 `--verify` checks the table completely (CRC, columns and match rules), every
 block CRC, the sizes and the footer. It does not rebuild the data, so it does

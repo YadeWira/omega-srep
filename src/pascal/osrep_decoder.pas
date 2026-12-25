@@ -97,6 +97,8 @@ type
     constructor CreateFromStream(AStream: TStream; AOwnsStream: Boolean = False);
     destructor Destroy; override;
     procedure ReadInfo(out Info: TArchiveInfo);
+    { v7 and v8: the largest origsize and patch_bytes of the block headers }
+    procedure LargestBlock(out Orig, Patches: QWord);
     procedure Verify;
     procedure DecodeToStream(OutStream: TStream);
     procedure DecodeToBytes(out Data: TBytes);
@@ -607,39 +609,54 @@ begin
     DataError('block count does not fit in the block area');
 end;
 
-{ v8: the extension area, from Pos; Pos ends after it.  No type is defined
-  yet, so a critical section is one from a newer OSREP. }
+{ v8: the extension area, from Pos; Pos ends after it.  Its CRC first, in
+  pieces, then the section headers alone.  No type is defined yet: a critical
+  section, or a flag without a meaning today, is from a newer OSREP. }
 procedure TArchiveReader.LoadExtensions(var Pos: Int64; Limit: Int64);
 var
   Buf: TBytes;
-  Size, P, N: LongWord;
+  Size, Left, N, Crc: LongWord;
+  P, Stop: Int64;
 begin
   if Limit - Pos < 8 then
     DataError('the extension area does not fit before the footer');
-  SetLength(Buf, 4);
+  SetLength(Buf, 8);
   FStream.Position := Pos;
   ReadExact(FStream, Buf[0], 4, 'extension area');
   Size := GetU32LE(Buf, 0);
   if (Size > OsrepMaxExtSize) or (Int64(Size) > Limit - Pos - 8) then
     DataError('bad size of the extension area');
-  SetLength(Buf, SizeInt(Size) + 8);
-  ReadExact(FStream, Buf[4], SizeInt(Size) + 4, 'extension area');
-  if Crc32C(Buf, 0, SizeInt(Size) + 4) <> GetU32LE(Buf, SizeInt(Size) + 4) then
-    DataError('extension area CRC mismatch');
-  P := 4;
-  while P < Size + 4 do
+  Crc := Crc32CUpdate(0, Buf[0], 4);
+  Left := Size;
+  if Left > 0 then
+    SetLength(Buf, 65536);
+  while Left > 0 do
   begin
-    if Size + 4 - P < 8 then
+    N := Left;
+    if N > 65536 then
+      N := 65536;
+    ReadExact(FStream, Buf[0], SizeInt(N), 'extension area');
+    Crc := Crc32CUpdate(Crc, Buf[0], PtrUInt(N));
+    Dec(Left, N);
+  end;
+  ReadExact(FStream, Buf[0], 4, 'extension area');
+  if GetU32LE(Buf, 0) <> Crc then
+    DataError('extension area CRC mismatch');
+  P := Pos + 4;
+  Stop := P + Int64(Size);
+  while P < Stop do
+  begin
+    if Stop - P < 8 then
       DataError('an extension section does not fit in its area');
-    N := GetU32LE(Buf, P + 4);
-    if N > Size + 4 - P - 8 then
+    FStream.Position := P;
+    ReadExact(FStream, Buf[0], 8, 'extension area');
+    N := GetU32LE(Buf, 4);
+    if Int64(N) > Stop - P - 8 then
       DataError('an extension section does not fit in its area');
-    if (Buf[P + 3] <> 0) or (Buf[P + 2] > 1) then
-      DataError('an extension section with unknown flags');
-    if Buf[P + 2] = 1 then
+    if (Buf[2] <> 0) or (Buf[3] <> 0) then
       raise EOsrepVersionError.Create(4, Format('the archive needs a newer ' +
-        'OSREP (extension %d)', [LongWord(Buf[P]) + LongWord(Buf[P + 1]) shl 8]));
-    Inc(P, 8 + N);
+        'OSREP (extension %d)', [LongWord(Buf[0]) + LongWord(Buf[1]) shl 8]));
+    Inc(P, 8 + Int64(N));
   end;
   Inc(Pos, Int64(Size) + 8);
 end;
@@ -853,7 +870,7 @@ var
   end;
 
   { reads the patch area and leaves the first skip in SkipLeft }
-  procedure StartPatches(Size: SizeInt);
+  procedure StartPatches(Size: SizeInt);   { from MemLen }
   var
     X: QWord;
   begin
@@ -867,8 +884,9 @@ var
       DataError(Format('block %d: payload past end of block area', [I]));
     SkipPos := 0;
     Patches := PatVarint(SkipPos);
-    { a skip and a value take a byte each, or more }
-    if (Patches = 0) or (Patches > QWord(Size - SkipPos) div 2) then
+    { a skip and a value take a byte each, or more; a count of 0 is there
+      for the alignment of the literals }
+    if Patches > QWord(Size - SkipPos) div 2 then
       DataError(Format('block %d: bad patch count', [I]));
     ValPos := SkipPos;
     X := Patches;
@@ -877,7 +895,8 @@ var
       PatVarint(ValPos);
       Dec(X);
     end;
-    SkipLeft := PatVarint(SkipPos);
+    if Patches > 0 then
+      SkipLeft := PatVarint(SkipPos);
   end;
 
   { the W bytes at BlkP + At are the source's: adds the next value }
@@ -1052,7 +1071,10 @@ begin
       leaves the heap holding more); the digest and literals are read
       straight into place through Lit, without a payload buffer }
     if Target = nil then
+    begin
+      MemLen(MaxPat);   { a clean error before anything is written }
       SetLength(Blk, MemLen(MaxOrig));
+    end;
     SetLength(Digest, FHeader.HashSize);
     for I := 1 to FHeader.BlockCount do
     begin
@@ -1082,7 +1104,7 @@ begin
       if FHeader.HashSize > 0 then
         if not Lit.ReadBytes(Digest[0], FHeader.HashSize, Crc) then
           DataError(Format('block %d: payload past end of block area', [I]));
-      StartPatches(SizeInt(BH.StatSize));
+      StartPatches(MemLen(BH.StatSize));
 
       BlockEnd := BlockStart + QWord(BH.OrigSize);
       if Target <> nil then
@@ -2321,6 +2343,38 @@ begin
   FBlocksCrc := BlocksCrc;
   FSumOrig := SumOrig;
   FSumStat := SumStat;
+end;
+
+procedure TArchiveReader.LargestBlock(out Orig, Patches: QWord);
+var
+  Buf: TBytes;
+  BH: TBlockHeader;
+  Pos: Int64;
+  I: LongWord;
+begin
+  Orig := 0;
+  Patches := 0;
+  if not FIsV7 then
+    raise EOsrepError.Create(2, 'not a v7 or v8 stream');
+  SetLength(Buf, OsrepBlockHeaderSize);
+  Pos := FBlocksStart;
+  for I := 1 to FHeader.BlockCount do
+  begin
+    if Pos + OsrepBlockHeaderSize > FDataEnd then
+      DataError(Format('block %d: header past end of block area', [Int64(I)]));
+    FStream.Position := Pos;
+    ReadExact(FStream, Buf[0], OsrepBlockHeaderSize, 'block header');
+    BH.LiteralBytes := GetU32LE(Buf, 0);
+    BH.OrigSize := GetU32LE(Buf, 4);
+    BH.StatSize := GetU32LE(Buf, 8);
+    CheckPatchBytes(Int64(I), BH);
+    if QWord(BH.OrigSize) > Orig then
+      Orig := QWord(BH.OrigSize);
+    if QWord(BH.StatSize) > Patches then
+      Patches := QWord(BH.StatSize);
+    Inc(Pos, OsrepBlockHeaderSize + Int64(FHeader.HashSize) +
+      Int64(BH.LiteralBytes) + Int64(BH.StatSize));
+  end;
 end;
 
 procedure TArchiveReader.ReadInfo(out Info: TArchiveInfo);

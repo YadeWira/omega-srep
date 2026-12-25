@@ -1,5 +1,5 @@
 # -m7 round trips on inputs with near repeats: the range-checked build and
-# the normal one, this with a tiny cache, must write the same archive.
+# the normal one, this with a tiny cache and 3 threads, must write the same archive.
 import random,subprocess,sys,os,hashlib
 # seed count checked-build normal-build workdir
 seed=int(sys.argv[1]); R=random.Random(seed); EXE={'chk':sys.argv[3],'b1':sys.argv[4]}; W=f'{sys.argv[5]}/rt{seed}'; os.makedirs(W,exist_ok=True)
@@ -20,7 +20,7 @@ stat=[0,0]
 for it in range(int(sys.argv[2])):
     d=gen(); open(W+'/i','wb').write(d); o=['-m7','--seed=1',R.choice(['-b4kb','-b5000b','-b64kb','-b1','-b32']),R.choice(['-l32','-l64','-l128','-l512']),'--align=%d'%R.choice([1,3,16])]
     h=set()
-    for exe,env in(('chk',{}),('b1',{'OSREP_NEAR_CACHE':'1','OSREP_LR_BUF':'70000','OSREP_LR_PIECE':'5000'})):
+    for exe,env in(('chk',{}),('b1',{'OSREP_NEAR_CACHE':'1','OSREP_LR_BUF':'70000','OSREP_LR_PIECE':'5000','OSREP_NEAR_THREADS':'3'})):
         r=subprocess.run([EXE[exe],*o,W+'/i',W+'/a'],env={**os.environ,**env},capture_output=True,text=True)
         assert r.returncode==0,(seed,it,exe,o,r.stderr)
         a=open(W+'/a','rb').read(); h.add(hashlib.md5(a).digest())

@@ -10,7 +10,7 @@ unit osrep_near;
 interface
 
 uses
-  SysUtils, Classes, osrep_format;
+  {$ifdef unix}BaseUnix,{$endif} SysUtils, Classes, osrep_format;
 
 type
   TLrMatch = record
@@ -19,9 +19,12 @@ type
   TLrMatchArray = array of TLrMatch;
 
   { random reads of a seekable input: held whole when it is no larger than
-    the cache, otherwise through a cache of 64 KiB pages }
+    the cache, otherwise through a cache of 64 KiB pages.  One of them
+    belongs to one thread; those made with CreateShared read the same
+    stream. }
   TInputCache = class
   private
+    FLock: PRTLCriticalSection;  { nil: nobody else reads the stream }
     FStream: TStream;
     FSize: QWord;
     FWhole: PByte;
@@ -31,8 +34,14 @@ type
     FUsed: array of Boolean;
     FHand, FLast: LongInt;
     function Load(Page: Int64): LongInt;
+    procedure MakePages(ACache: QWord);
+    procedure ReadPage(Page: Int64; Dst: PByte; N: SizeInt);
   public
     constructor Create(AStream: TStream; ASize, ACache: QWord);
+    { another one over the input of Other, for another thread.  Until it is
+      freed, Other has to take ALock for its reads too }
+    constructor CreateShared(Other: TInputCache; ACache: QWord;
+      ALock: PRTLCriticalSection);
     { the byte at Pos, and how many follow it in the same piece of memory;
       valid until two more pages are asked for }
     function Fwd(Pos: QWord; out Avail: SizeInt): PByte;
@@ -43,9 +52,11 @@ type
   end;
 
 { turns the matches of the finder (Seeds, in destination order) into those of
-  -m7, also in destination order.  Every length is a multiple of Align. }
+  -m7, also in destination order.  Every length is a multiple of Align.  The
+  result is the same for any number of threads.  Progress goes to the hooks
+  as pass Pass of Passes. }
 procedure NearMatches(Input: TInputCache; var Seeds: TLrMatchArray;
-  MinLen, Align: LongWord);
+  MinLen, Align: LongWord; Threads: LongInt; Pass, Passes: LongWord);
 
 const
   NearDefaultMinMatch = 128;
@@ -61,12 +72,16 @@ const
     it stops Drop under the best score }
   Penalty = 3;
   Drop = 64;
-  { a side is extended this far, and SideCapLow once all of them together
-    have read ExtendBudget times the input (many repeats at different
-    distances over the same data would take quadratic time) }
+  { a side is extended this far.  Once all of them together have read
+    ExtendBudget times the input, the limit goes down in steps, to nothing
+    at twice that (SideLimit): many repeats at different distances over the
+    same data would take minutes for a few megabytes }
   SideCap = 16 shl 20;
-  SideCapLow = 64 shl 10;
   ExtendBudget = 32;
+  { an exact repeat this long keeps its bytes when a region at another
+    distance, longer but with differences, covers them too }
+  ExactSeed = 4096;
+  ExactScore = Int64(1) shl 60;
   { equal bytes that a near region needs, and the exact runs that are kept
     from a region that is not worth its patches }
   MinEqual = 256;
@@ -74,11 +89,19 @@ const
   { patches must cost this percent of the literals, or less }
   GatePercent = 80;
   GateChunk = 1 shl 20;
+  { a source further back than this is out of reach for the backend (the
+    dictionary of xz -9): the literals are then priced without it, and every
+    exact repeat that the finder accepts is worth keeping }
+  FarWindow = 64 shl 20;
+  { threads: page cache of each one besides the first }
+  WorkerCache = 16 shl 20;
+  { seeds and regions that a thread takes at a time, and the seeds that are
+    extended before their results are looked at, per thread }
+  SeedChunk = 256;
+  SeedBatch = 8 * SeedChunk;
+  RegionChunk = 8;
 
 constructor TInputCache.Create(AStream: TStream; ASize, ACache: QWord);
-var
-  I: SizeInt;
-  Slots: QWord;
 begin
   inherited Create;
   FStream := AStream;
@@ -97,16 +120,74 @@ begin
     FWhole := @FMem[0];
   end
   else
+    MakePages(ACache);
+end;
+
+constructor TInputCache.CreateShared(Other: TInputCache; ACache: QWord;
+  ALock: PRTLCriticalSection);
+begin
+  inherited Create;
+  FStream := Other.FStream;
+  FSize := Other.FSize;
+  FLast := -1;
+  FLock := ALock;
+  FWhole := Other.FWhole;
+  if FWhole = nil then
   begin
-    Slots := ACache shr PageBits;
-    if Slots < 4 then
-      Slots := 4;
-    SetLength(FMem, MemLen(Slots shl PageBits));
-    SetLength(FPageOf, Slots);
-    SetLength(FUsed, Slots);
-    for I := 0 to High(FPageOf) do
-      FPageOf[I] := -1;
-    SetLength(FSlotOf, MemLen(ASize shr PageBits + 1));
+    if ACache > QWord(Length(Other.FMem)) then
+      ACache := QWord(Length(Other.FMem));
+    MakePages(ACache);
+  end;
+end;
+
+procedure TInputCache.MakePages(ACache: QWord);
+var
+  I: SizeInt;
+  Slots: QWord;
+begin
+  Slots := ACache shr PageBits;
+  if Slots < 4 then
+    Slots := 4;
+  SetLength(FMem, MemLen(Slots shl PageBits));
+  SetLength(FPageOf, Slots);
+  SetLength(FUsed, Slots);
+  for I := 0 to High(FPageOf) do
+    FPageOf[I] := -1;
+  SetLength(FSlotOf, MemLen(FSize shr PageBits + 1));
+end;
+
+procedure TInputCache.ReadPage(Page: Int64; Dst: PByte; N: SizeInt);
+{$if defined(unix) and defined(CPU64)}
+var
+  Got: TSsize;
+  At: TOff;
+{$endif}
+begin
+{$if defined(unix) and defined(CPU64)}
+  { a file: pread has no shared position, so it needs no lock }
+  if FStream is THandleStream then
+  begin
+    At := TOff(Page shl PageBits);
+    while N > 0 do
+    begin
+      Got := fpPRead(THandleStream(FStream).Handle, PChar(Dst), TSize(N), At);
+      if Got <= 0 then
+        raise EReadError.Create('cannot read the input again');
+      Inc(Dst, Got);
+      Inc(At, Got);
+      Dec(N, Got);
+    end;
+    Exit;
+  end;
+{$endif}
+  if FLock <> nil then
+    EnterCriticalSection(FLock^);
+  try
+    FStream.Position := Page shl PageBits;
+    FStream.ReadBuffer(Dst^, LongInt(N));
+  finally
+    if FLock <> nil then
+      LeaveCriticalSection(FLock^);
   end;
 end;
 
@@ -132,8 +213,7 @@ begin
     N := FSize - QWord(Page) shl PageBits;
     if N > PageBytes then
       N := PageBytes;
-    FStream.Position := Page shl PageBits;
-    FStream.ReadBuffer(FMem[SizeInt(Result) shl PageBits], SizeInt(N));
+    ReadPage(Page, @FMem[SizeInt(Result) shl PageBits], SizeInt(N));
     FPageOf[Result] := Page;
     FSlotOf[Page] := Result + 1;
   end;
@@ -195,7 +275,9 @@ end;
 type
   TEstimator = class
   private
-    FHash: array[0..65535] of LongWord;
+    { a slot for each position of a chunk: with fewer, the first ones are lost
+      before the literals look for them }
+    FHash: array[0..1 shl 20 - 1] of LongWord;
     FBase: LongWord;
     FBuf: TBytes;
   public
@@ -216,7 +298,7 @@ end;
 function Hash4(P: PByte): LongWord; inline;
 begin
   Result := LongWord(QWord(LEtoN(unaligned(PLongWord(P)^))) *
-    QWord(2654435761)) shr 16;
+    QWord(2654435761)) shr 12;
 end;
 
 function TEstimator.Cost(X: PByte; N: SizeInt; Src: PByte;
@@ -548,14 +630,39 @@ type
   private
     FInput: TInputCache;
     FEst: TEstimator;
-    FAlign, FMinRun: QWord;
-    FA, FB: TBytes;
+    FAlign, FMinLen, FMinRun: QWord;
+    FA, FB, FPend: TBytes;
     FSkip, FVal, FLit: TBuf;
     FOut: TLrMatchArray;
     FCount: SizeInt;
     procedure Emit(Start, Len, Dist: QWord);
     procedure Region(S, E, Dist: QWord);
+  public
+    constructor Create(AInput: TInputCache; MinLen, Align: LongWord);
+    destructor Destroy; override;
   end;
+
+constructor TChooser.Create(AInput: TInputCache; MinLen, Align: LongWord);
+begin
+  inherited Create;
+  FInput := AInput;
+  FEst := TEstimator.Create;
+  FAlign := Align;
+  if Align = 0 then
+    FAlign := 1;
+  FMinLen := MinLen;
+  FMinRun := MinExactRun;
+  if MinLen > MinExactRun then
+    FMinRun := MinLen;
+  SetLength(FA, GateChunk);
+  SetLength(FB, GateChunk);
+end;
+
+destructor TChooser.Destroy;
+begin
+  FEst.Free;
+  inherited Destroy;
+end;
 
 procedure TChooser.Emit(Start, Len, Dist: QWord);
 begin
@@ -573,31 +680,60 @@ end;
 {$push}{$Q-}{$R-}
 procedure TChooser.Region(S, E, Dist: QWord);
 var
-  P, RunStart, Equal, Skip, Tab, A, B: QWord;
+  P, RunStart, Equal, Skip, Tab, A, B, MinRun, MinEq: QWord;
   N, I, J, W, RunFrom, First: SizeInt;
   Near, Alt: Int64;
-  Any, InRun: Boolean;
+  Any, InRun, Far: Boolean;
   PA, PB: PByte;
 
+  { the exact bytes [At, Stop) of earlier chunks, as literals after all }
+  procedure PriceEarlier(At, Stop: QWord);
+  var
+    K: SizeInt;
+  begin
+    if Length(FPend) = 0 then
+      SetLength(FPend, GateChunk);
+    while At < Stop do
+    begin
+      K := GateChunk;
+      if QWord(K) > Stop - At then
+        K := SizeInt(Stop - At);
+      FInput.Read(At, @FPend[0], K);
+      if Far then
+        Inc(Alt, FEst.Cost(@FPend[0], K, nil, 0))
+      else
+        Inc(Alt, FEst.Cost(@FPend[0], K, @FPend[0], K));
+      Inc(At, QWord(K));
+    end;
+  end;
+
   { an exact run ends at P + At: without patches it would be a match if it
-    has FMinRun bytes, and literals if not }
+    has MinRun bytes, and literals if not }
   procedure EndRun(At: SizeInt);
   var
     L: QWord;
-    K: SizeInt;
   begin
     if not InRun then
       Exit;
     InRun := False;
     L := P + QWord(At) - RunStart;
-    if L >= FMinRun then
+    if L >= MinRun then
     begin
       Inc(Tab, 1 + VarintSize(L) + VarintSize(Dist));
       Emit(RunStart, L, Dist);
     end
     else
-      for K := RunFrom to At - 1 do
-        Put(FLit, PA[K]);
+    begin
+      if RunStart < P then
+        PriceEarlier(RunStart, P);
+      if At > RunFrom then
+      begin
+        if FLit.Len + At - RunFrom > Length(FLit.Data) then
+          SetLength(FLit.Data, 2 * FLit.Len + At - RunFrom + 4096);
+        Move(PA[RunFrom], FLit.Data[FLit.Len], At - RunFrom);
+        Inc(FLit.Len, At - RunFrom);
+      end;
+    end;
     RunFrom := At;
   end;
 
@@ -619,6 +755,15 @@ begin
   end;
   if E - S < FAlign then
     Exit;
+  Far := Dist > FarWindow;
+  MinRun := FMinRun;
+  MinEq := MinEqual;
+  if Far then
+  begin
+    MinRun := FMinLen;
+    if MinEq > FMinLen then
+      MinEq := FMinLen;
+  end;
 
   { the exact runs go to the output now, and out again if the patches win }
   First := FCount;
@@ -703,27 +848,28 @@ begin
         end;
       Inc(I, W);
     end;
+    { a run that reaches the end of the chunk goes on in the next one }
     if P + QWord(N) = E then
-      EndRun(N)
-    else if InRun and (P + QWord(N) - RunStart < FMinRun) then
-      { short so far: literals, and what follows starts a new run }
       EndRun(N);
     if FSkip.Len > 0 then
       Inc(Near, FEst.Cost(@FSkip.Data[0], FSkip.Len, nil, 0) +
         FEst.Cost(@FVal.Data[0], FVal.Len, nil, 0));
     if FLit.Len > 0 then
-      Inc(Alt, FEst.Cost(@FLit.Data[0], FLit.Len, PB, N));
+      if Far then
+        Inc(Alt, FEst.Cost(@FLit.Data[0], FLit.Len, nil, 0))
+      else
+        Inc(Alt, FEst.Cost(@FLit.Data[0], FLit.Len, PB, N));
     Inc(P, N);
   end;
   if not Any then
   begin
     FCount := First;
-    if Equal >= MinEqual then
+    if Equal >= MinEq then
       Emit(S, E - S, Dist);
     Exit;
   end;
   Inc(Alt, Int64(Tab) * 2 div 3);
-  if (Equal >= MinEqual) and ((Near + 5) * 100 <= Alt * GatePercent) then
+  if (Equal >= MinEq) and ((Near + 5) * 100 <= Alt * GatePercent) then
   begin
     FCount := First;
     Emit(S, E - S, Dist);
@@ -731,18 +877,339 @@ begin
 end;
 {$pop}
 
+{ -- threads: the calling one and Count - 1 more go through the same jobs }
+
+type
+  { one seed extended before it is known where the last region of its
+    distance ends: Lo is what was assumed for that }
+  TExtended = record
+    Lo, S, E, WorkF, WorkB: QWord;
+    SF, SB: Int64;
+    Skipped: Boolean;
+  end;
+
+  TItem = record
+    S, E, Dist: QWord;
+  end;
+
+  { the matches of a chunk of regions: Count of them from First on in the
+    list of the thread that made them }
+  TItemResult = record
+    Owner: LongInt;
+    First, Count: SizeInt;
+  end;
+
+  TNearJobs = class;
+
+  TNearWorker = class
+    Jobs: TNearJobs;
+    Index: LongInt;
+    Input: TInputCache;
+    Chooser: TChooser;
+    ErrorMsg: string;
+    Go, Done: PRTLEvent;
+    Thread: TThreadID;
+    procedure Work;
+    destructor Destroy; override;
+  end;
+
+  TNearJobs = class
+    Lock: TRTLCriticalSection;
+    HasLock, Quit: Boolean;
+    Workers: array of TNearWorker;
+    { the present run: chunks 0 .. Chunks - 1, of seeds or of regions }
+    Next, Chunks, Failed: LongInt;
+    Regions: Boolean;
+    { seeds From .. From + Batch - 1 }
+    Seeds: TLrMatchArray;
+    From, Batch: SizeInt;
+    Ext: array of TExtended;
+    { the MiB that the threads have compared ahead in this batch, and how many
+      they may: what they do ahead can be thrown away.  Over it the rest of
+      the batch is Skipped, that is, left for later }
+    Ahead, AheadMax: LongInt;
+    { by seed of the batch: where the last region of its distance ends
+      (0: there is none), and the seed of its chunk before it at the same
+      distance, or -1 }
+    LastEnd: array of QWord;
+    Prev: array of LongInt;
+    Items: array of TItem;
+    ItemCount: SizeInt;
+    Results: array of TItemResult;
+    { progress: the regions' bytes come from the thread that started it }
+    Pass, Passes: LongWord;
+    constructor Create(AInput: TInputCache; MinLen, Align: LongWord;
+      Threads: LongInt);
+    destructor Destroy; override;
+    procedure Run(AChunks: SizeInt; ARegions: Boolean);
+    procedure ExtendChunk(Input: TInputCache; C: LongInt);
+    procedure RegionChunkOf(W: TNearWorker; C: LongInt);
+  end;
+
+destructor TNearWorker.Destroy;
+begin
+  Chooser.Free;
+  if Index > 0 then
+    Input.Free;
+  inherited Destroy;
+end;
+
+procedure TNearWorker.Work;
+var
+  C: LongInt;
+begin
+  try
+    while Jobs.Failed = 0 do
+    begin
+      C := InterlockedIncrement(Jobs.Next) - 1;
+      if C >= Jobs.Chunks then
+        Break;
+      if Jobs.Regions then
+      begin
+        Jobs.RegionChunkOf(Self, C);
+        { the calling thread: progress (the second half of the pass), and a
+          chance to cancel }
+        if Index = 0 then
+          OsrepStep(Jobs.Pass, Jobs.Passes, Input.Size div 2 +
+            Jobs.Items[SizeInt(C) * RegionChunk].E div 2, Input.Size);
+      end
+      else
+      begin
+        Jobs.ExtendChunk(Input, C);
+        if Index = 0 then
+          OsrepStep(Jobs.Pass, Jobs.Passes, Jobs.Seeds[Jobs.From].Dst div 2,
+            Input.Size);
+      end;
+    end;
+  except
+    on E: Exception do
+    begin
+      InterlockedExchange(Jobs.Failed, 1);
+      if Index = 0 then
+        raise;
+      ErrorMsg := E.Message;
+      if ErrorMsg = '' then
+        ErrorMsg := E.ClassName;
+    end;
+  end;
+end;
+
+function NearWorkerFunc(P: Pointer): PtrInt;
+var
+  W: TNearWorker;
+begin
+  Result := 0;
+  W := TNearWorker(P);
+  while True do
+  begin
+    RTLEventWaitFor(W.Go);
+    if W.Jobs.Quit then
+      Break;
+    W.Work;
+    RTLEventSetEvent(W.Done);
+  end;
+end;
+
+constructor TNearJobs.Create(AInput: TInputCache; MinLen, Align: LongWord;
+  Threads: LongInt);
+var
+  I: SizeInt;
+  W: TNearWorker;
+begin
+  inherited Create;
+  if Threads < 1 then
+    Threads := 1;
+  if Threads > 1 then
+  begin
+    InitCriticalSection(Lock);
+    HasLock := True;
+    AInput.FLock := @Lock;
+  end;
+  for I := 0 to Threads - 1 do
+  begin
+    W := TNearWorker.Create;
+    SetLength(Workers, I + 1);
+    Workers[I] := W;
+    W.Jobs := Self;
+    W.Index := LongInt(I);
+    if I = 0 then
+      W.Input := AInput
+    else
+      W.Input := TInputCache.CreateShared(AInput, WorkerCache, @Lock);
+    W.Chooser := TChooser.Create(W.Input, MinLen, Align);
+    if I > 0 then
+    begin
+      W.Go := RTLEventCreate;
+      W.Done := RTLEventCreate;
+      W.Thread := BeginThread(@NearWorkerFunc, Pointer(W));
+      if W.Thread = TThreadID(0) then
+      begin
+        { go on with the ones that did start }
+        RTLEventDestroy(W.Go);
+        RTLEventDestroy(W.Done);
+        SetLength(Workers, I);
+        W.Free;
+        Break;
+      end;
+    end;
+  end;
+end;
+
+destructor TNearJobs.Destroy;
+var
+  I: SizeInt;
+begin
+  Quit := True;
+  for I := 0 to High(Workers) do
+  begin
+    if Workers[I].Thread <> TThreadID(0) then
+    begin
+      RTLEventSetEvent(Workers[I].Go);
+      WaitForThreadTerminate(Workers[I].Thread, 0);
+      CloseThread(Workers[I].Thread);
+      RTLEventDestroy(Workers[I].Go);
+      RTLEventDestroy(Workers[I].Done);
+    end;
+    if I = 0 then
+      Workers[I].Input.FLock := nil;
+    Workers[I].Free;
+  end;
+  if HasLock then
+    DoneCriticalSection(Lock);
+  inherited Destroy;
+end;
+
+{ every chunk, on all the threads; the first error is raised here once none
+  of them is running }
+procedure TNearJobs.Run(AChunks: SizeInt; ARegions: Boolean);
+var
+  I, N: SizeInt;
+begin
+  if AChunks = 0 then
+    Exit;
+  if AChunks > High(LongInt) - 1024 then
+    raise EOsrepError.Create(3, '-m7: too many repeats');
+  Next := 0;
+  Chunks := LongInt(AChunks);
+  Regions := ARegions;
+  Failed := 0;
+  N := Length(Workers);
+  if AChunks < N then
+    N := AChunks;
+  for I := 1 to N - 1 do
+    RTLEventSetEvent(Workers[I].Go);
+  try
+    Workers[0].Work;
+  finally
+    for I := 1 to N - 1 do
+      RTLEventWaitFor(Workers[I].Done);
+  end;
+  for I := 1 to N - 1 do
+    if Workers[I].ErrorMsg <> '' then
+      raise EOsrepError.Create(3, '-m7: ' + Workers[I].ErrorMsg);
+end;
+
+procedure TNearJobs.ExtendChunk(Input: TInputCache; C: LongInt);
+var
+  K, Stop: SizeInt;
+  Dst, SE, Dist, Lo, Hi, Work: QWord;
+begin
+  Work := 0;
+  K := SizeInt(C) * SeedChunk;
+  Stop := K + SeedChunk;
+  if Stop > Batch then
+    Stop := Batch;
+  while K < Stop do
+  begin
+    Dst := Seeds[From + K].Dst;
+    Dist := Dst - Seeds[From + K].Src;
+    SE := Dst + Seeds[From + K].Len;
+    Lo := LastEnd[K];
+    if (Prev[K] >= 0) and (Ext[Prev[K]].E > Lo) then
+      Lo := Ext[Prev[K]].E;
+    Ext[K].Skipped := (Lo >= SE) or (Ahead > AheadMax);
+    if Ext[K].Skipped then
+      Ext[K].E := Lo          { for the next one of this distance }
+    else
+    begin
+      if Lo < Dist then
+        Lo := Dist;           { the source is not before the data }
+      Ext[K].Lo := Lo;
+      Hi := Input.Size;
+      if Hi - SE > SideCap then
+        Hi := SE + SideCap;
+      if Dst > Lo + SideCap then
+        Lo := Dst - SideCap;
+      Ext[K].WorkF := 0;
+      Ext[K].WorkB := 0;
+      Ext[K].SB := 0;
+      Ext[K].S := Dst;
+      Ext[K].E := ExtendFwd(Input, SE, Dist, Hi, Ext[K].SF, Ext[K].WorkF);
+      if Lo < Dst then
+        Ext[K].S := ExtendBack(Input, Dst, Dist, Lo, Ext[K].SB, Ext[K].WorkB);
+      Inc(Work, Ext[K].WorkF + Ext[K].WorkB);
+      if Work shr 20 > 0 then
+      begin
+        InterlockedExchangeAdd(Ahead, LongInt(Work shr 20));
+        Work := Work and (1 shl 20 - 1);
+      end;
+    end;
+    Inc(K);
+  end;
+end;
+
+procedure TNearJobs.RegionChunkOf(W: TNearWorker; C: LongInt);
+var
+  K, Stop: SizeInt;
+begin
+  K := SizeInt(C) * RegionChunk;
+  Stop := K + RegionChunk;
+  if Stop > ItemCount then
+    Stop := ItemCount;
+  Results[C].Owner := W.Index;
+  Results[C].First := W.Chooser.FCount;
+  while K < Stop do
+  begin
+    W.Chooser.Region(Items[K].S, Items[K].E, Items[K].Dist);
+    Inc(K);
+  end;
+  Results[C].Count := W.Chooser.FCount - Results[C].First;
+end;
+
+{ how far a side may go after Work bytes of comparisons }
+function SideLimit(Work, Size: QWord): QWord;
+var
+  Q: QWord;
+begin
+  Q := Work div Size;
+  if Q < ExtendBudget then
+    Result := SideCap
+  else if Q < ExtendBudget + ExtendBudget div 4 then
+    Result := 64 shl 10
+  else if Q < ExtendBudget + ExtendBudget div 2 then
+    Result := 4 shl 10
+  else if Q < 2 * ExtendBudget then
+    Result := 256
+  else
+    Result := 0;
+end;
+
 procedure NearMatches(Input: TInputCache; var Seeds: TLrMatchArray;
-  MinLen, Align: LongWord);
+  MinLen, Align: LongWord; Threads: LongInt; Pass, Passes: LongWord);
 var
   R: TRegionArray;
   Heap: array of SizeInt;
-  HeapN, Count, I, Top: SizeInt;
+  HeapN, Count, I, J, K, N, Top, Total: SizeInt;
   Last: TDistMap;
+  Jobs: TNearJobs;
+  Slots: array of SizeUInt;
+  InBatch: array of LongInt;
   Slot: SizeUInt;
-  Dist, Lo, Hi, E, Cur, Stop, Work, Cap, OpenS, OpenE: QWord;
-  OpenR: SizeInt;
+  Dist, Dst, Lo, Hi, E, Cur, Stop, Work, Cap, OpenS, OpenE, OpenDist: QWord;
+  Open, Ready: Boolean;
   SF, SB: Int64;
-  Ch: TChooser;
+  X: TExtended;
+  Joined: TLrMatchArray;
 
   { the better region: more score, then the first }
   function Better(X, Y: SizeInt): Boolean; inline;
@@ -791,82 +1258,168 @@ var
     Heap[P] := X;
   end;
 
+  procedure AddRegion(S, E, Dist: QWord; Score: Int64);
+  begin
+    if Count = Length(R) then
+      SetLength(R, 2 * Count + 1024);
+    R[Count].S := S;
+    R[Count].E := E;
+    R[Count].Dist := Dist;
+    R[Count].Score := Score;
+    Inc(Count);
+  end;
+
   procedure CloseRegion;
   begin
-    if OpenR >= 0 then
-      Ch.Region(OpenS, OpenE, R[OpenR].Dist);
-    OpenR := -1;
+    if Open then
+    begin
+      if Jobs.ItemCount = Length(Jobs.Items) then
+        SetLength(Jobs.Items, 2 * Jobs.ItemCount + 1024);
+      Jobs.Items[Jobs.ItemCount].S := OpenS;
+      Jobs.Items[Jobs.ItemCount].E := OpenE;
+      Jobs.Items[Jobs.ItemCount].Dist := OpenDist;
+      Inc(Jobs.ItemCount);
+    end;
+    Open := False;
   end;
 
 begin
   if Length(Seeds) = 0 then
     Exit;
+  OsrepStep(Pass, Passes, 0, Input.Size);
   { 1. each seed, extended both ways; a seed inside the last region of its
-    distance adds nothing }
+    distance adds nothing.  They are extended in batches, on the threads,
+    from what is known when a batch starts; then they are taken in order,
+    and one that started from something else is done again. }
   R := nil;
   Count := 0;
   Work := 0;
-  Last := TDistMap.Create(Length(Seeds));
+  Last := nil;
+  { a thread for each megabyte, at most }
+  if QWord(Threads) > Input.Size shr 20 + 1 then
+    Threads := LongInt(Input.Size shr 20 + 1);
+  if GetEnvironmentVariable('OSREP_NEAR_THREADS') <> '' then   { tests }
+    Threads := StrToIntDef(GetEnvironmentVariable('OSREP_NEAR_THREADS'), 1);
+  Jobs := TNearJobs.Create(Input, MinLen, Align, Threads);
   try
-    for I := 0 to High(Seeds) do
+    Jobs.Pass := Pass;
+    Jobs.Passes := Passes;
+    Last := TDistMap.Create(Length(Seeds));
+    Jobs.Seeds := Seeds;
+    Jobs.AheadMax := High(LongInt) div 4;
+    if Input.Size shr 20 < 1 shl 28 then
+      Jobs.AheadMax := LongInt(Input.Size shr 20) * 2 + 64;
+    N := SeedBatch * Length(Jobs.Workers);
+    { one thread: nothing is extended ahead }
+    if Length(Jobs.Workers) = 1 then
+      N := SeedChunk;
+    SetLength(Slots, N);
+    if Length(Jobs.Workers) > 1 then
     begin
-      Dist := Seeds[I].Dst - Seeds[I].Src;
-      E := Seeds[I].Dst + Seeds[I].Len;
-      Slot := Last.Slot(Dist);
-      Lo := Dist;                     { the source is not before the data }
-      if Last.FKey[Slot] <> 0 then
+      SetLength(Jobs.Ext, N);
+      SetLength(Jobs.LastEnd, N);
+      SetLength(Jobs.Prev, N);
+      SetLength(InBatch, Length(Last.FKey));
+      for I := 0 to High(InBatch) do
+        InBatch[I] := -1;
+    end;
+    I := 0;
+    while I < Length(Seeds) do
+    begin
+      if N > Length(Seeds) - I then
+        N := Length(Seeds) - I;
+      { not again after a batch that was too much work }
+      Ready := (Length(Jobs.Workers) > 1) and (Jobs.Ahead <= Jobs.AheadMax)
+        and (SideLimit(Work, Input.Size) = SideCap);
+      for J := 0 to N - 1 do
       begin
+        Dist := Seeds[I + J].Dst - Seeds[I + J].Src;
+        Slot := Last.Slot(Dist);
+        Last.FKey[Slot] := Dist;
+        Slots[J] := Slot;
+        if Ready then
+        begin
+          Jobs.LastEnd[J] := Last.FVal[Slot];
+          Jobs.Prev[J] := -1;
+          if InBatch[Slot] >= (J div SeedChunk) * SeedChunk then
+            Jobs.Prev[J] := InBatch[Slot];
+          InBatch[Slot] := LongInt(J);
+        end;
+      end;
+      if Ready then
+      begin
+        for J := 0 to N - 1 do
+          InBatch[Slots[J]] := -1;
+        Jobs.Ahead := 0;
+        Jobs.From := I;
+        Jobs.Batch := N;
+        Jobs.Run((N + SeedChunk - 1) div SeedChunk, False);
+      end;
+      for J := 0 to N - 1 do
+      begin
+        K := I + J;
+        Dst := Seeds[K].Dst;
+        Dist := Dst - Seeds[K].Src;
+        E := Dst + Seeds[K].Len;
+        if Seeds[K].Len >= ExactSeed then
+          AddRegion(Dst, E, Dist, ExactScore + Int64(Seeds[K].Len));
+        Slot := Slots[J];
         if Last.FVal[Slot] >= E then
           Continue;
+        Lo := Dist;                   { the source is not before the data }
         if Last.FVal[Slot] > Lo then
           Lo := Last.FVal[Slot];
+        Cap := SideLimit(Work, Input.Size);
+        Hi := Input.Size;
+        if Hi - E > Cap then
+          Hi := E + Cap;
+        if Ready and (Cap = SideCap) and not Jobs.Ext[J].Skipped then
+        begin
+          X := Jobs.Ext[J];
+          Inc(Work, X.WorkF);
+          SF := X.SF;
+        end
+        else
+        begin
+          X.Lo := High(QWord);
+          X.E := ExtendFwd(Input, E, Dist, Hi, SF, Work);
+        end;
+        if X.Lo = Lo then
+        begin
+          Inc(Work, X.WorkB);
+          SB := X.SB;
+        end
+        else
+        begin
+          if Dst > Lo + Cap then
+            Lo := Dst - Cap;
+          X.S := Dst;
+          SB := 0;
+          if Lo < Dst then
+            X.S := ExtendBack(Input, Dst, Dist, Lo, SB, Work);
+        end;
+        Last.FVal[Slot] := X.E;
+        AddRegion(X.S, X.E, Dist, Int64(Seeds[K].Len) + SF + SB);
       end;
-      Cap := SideCap;
-      if Work div ExtendBudget > Input.Size then
-        Cap := SideCapLow;
-      Hi := Input.Size;
-      if Hi - E > Cap then
-        Hi := E + Cap;
-      if Seeds[I].Dst > Lo + Cap then
-        Lo := Seeds[I].Dst - Cap;
-      if Count = Length(R) then
-        SetLength(R, 2 * Count + 1024);
-      R[Count].E := ExtendFwd(Input, E, Dist, Hi, SF, Work);
-      R[Count].S := Seeds[I].Dst;
-      SB := 0;
-      if Lo < Seeds[I].Dst then
-        R[Count].S := ExtendBack(Input, Seeds[I].Dst, Dist, Lo, SB, Work);
-      R[Count].Dist := Dist;
-      R[Count].Score := Int64(Seeds[I].Len) + SF + SB;
-      Last.FKey[Slot] := Dist;
-      Last.FVal[Slot] := R[Count].E;
-      Inc(Count);
+      Inc(I, N);
+      { the seeds are in destination order; half of the pass }
+      OsrepStep(Pass, Passes, Seeds[I - 1].Dst div 2, Input.Size);
     end;
-  finally
-    Last.Free;
-  end;
-  Seeds := nil;
-  SetLength(R, Count);
-  SortRegions(R);
+    FreeAndNil(Last);
+    Jobs.Seeds := nil;
+    Jobs.Ext := nil;
+    Seeds := nil;
+    InBatch := nil;
+    SetLength(R, Count);
+    SortRegions(R);
 
-  { 2. where regions overlap, the one with the best score has the bytes }
-  Heap := nil;
-  HeapN := 0;
-  Ch := TChooser.Create;
-  try
-    Ch.FInput := Input;
-    Ch.FEst := TEstimator.Create;
-    Ch.FAlign := Align;
-    if Align = 0 then
-      Ch.FAlign := 1;
-    Ch.FMinRun := MinExactRun;
-    if MinLen > MinExactRun then
-      Ch.FMinRun := MinLen;
-    SetLength(Ch.FA, GateChunk);
-    SetLength(Ch.FB, GateChunk);
-    OpenR := -1;
+    { 2. where regions overlap, the one with the best score has the bytes }
+    Heap := nil;
+    HeapN := 0;
+    Open := False;
     OpenS := 0;
     OpenE := 0;
+    OpenDist := 0;
     Cur := 0;
     I := 0;
     while (I < Count) or (HeapN > 0) do
@@ -886,21 +1439,51 @@ begin
       Stop := R[Top].E;
       if (I < Count) and (R[I].S < Stop) then
         Stop := R[I].S;
-      if (Top <> OpenR) or (OpenE <> Cur) then
+      { a region and an exact seed inside it are one }
+      if not Open or (OpenE <> Cur) or (OpenDist <> R[Top].Dist) then
       begin
         CloseRegion;
-        OpenR := Top;
+        Open := True;
+        OpenDist := R[Top].Dist;
         OpenS := Cur;
       end;
       OpenE := Stop;
       Cur := Stop;
     end;
     CloseRegion;
-    SetLength(Ch.FOut, Ch.FCount);
-    Seeds := Ch.FOut;
+    R := nil;
+    Heap := nil;
+
+    { 3. which of them are worth their patches }
+    N := (Jobs.ItemCount + RegionChunk - 1) div RegionChunk;
+    SetLength(Jobs.Results, N);
+    Jobs.Run(N, True);
+    if Length(Jobs.Workers) = 1 then
+    begin
+      Joined := Jobs.Workers[0].Chooser.FOut;
+      SetLength(Joined, Jobs.Workers[0].Chooser.FCount);
+    end
+    else
+    begin
+      Total := 0;
+      for I := 0 to N - 1 do
+        Inc(Total, Jobs.Results[I].Count);
+      SetLength(Joined, Total);
+      Total := 0;
+      for I := 0 to N - 1 do
+        with Jobs.Results[I] do
+          if Count > 0 then
+          begin
+            Move(Jobs.Workers[Owner].Chooser.FOut[First], Joined[Total],
+              Count * SizeOf(TLrMatch));
+            Inc(Total, Count);
+          end;
+    end;
+    Seeds := Joined;
+    OsrepStep(Pass, Passes, Input.Size, Input.Size);
   finally
-    Ch.FEst.Free;
-    Ch.Free;
+    Last.Free;
+    Jobs.Free;
   end;
 end;
 

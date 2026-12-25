@@ -1,6 +1,10 @@
 # Formato v8: borrador para aprobar (2026-12-24)
 
-**No es normativo y no hay nada implementado.** v6 y v7 siguen congelados y
+**Este documento quedó como historia.** Lo que se implementó está en
+`spec/format-v8.md` (un borrador también, `-m7`): coincidencias aproximadas y
+extensiones, sin filtros ni la tabla al final.
+
+**No es normativo.** v6 y v7 siguen congelados y
 todos los lectores los seguirán leyendo. Las cifras son de prototipos, medidas
 dos veces por agentes distintos salvo donde se dice.
 

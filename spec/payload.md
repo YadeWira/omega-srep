@@ -2,8 +2,8 @@
 
 **Normative.** The byte-level encoding of what the v6 container
 (`format-v6.md`) carries: the varints, a block's records and the entries of
-the dup meta. v7 (`format-v7.md`) uses the varints of §1 and has its own
-match table.
+the dup meta. v7 (`format-v7.md`) and v8 use the varints of §1 and have
+their own match table.
 
 ## 1. Varint
 
@@ -17,11 +17,12 @@ significant group first; the high bit is set in every byte but the last.
 300    -> AC 02
 ```
 
-- A value that does not fit in 64 bits is corrupt.
+- A varint has at most 10 bytes, and the tenth is `00` or `01`; anything else
+  is corrupt. So is a value that does not fit in 64 bits.
 - A varint that passes the end of its area (the block's `statsize` bytes, the
-  meta, or a column of the v7 table) is corrupt.
-- Encoders write the shortest form. Readers also accept longer ones
-  (`80 00` = 0).
+  meta, a column of the v7 and v8 tables, or the v8 patches) is corrupt.
+- Encoders write the shortest form (v8 has one exception, its padding).
+  Readers also accept longer ones, up to those 10 bytes (`80 00` = 0).
 
 ## 2. Block payload
 

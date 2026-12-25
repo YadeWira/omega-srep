@@ -173,6 +173,11 @@ length tweak is `(len mod 4096) * 8`. Test vector: `text.bin` (4 MiB, from
 `tests/golden/inputs.sh`) with the seed in the fixture `text-m3.osr` gives
 `94303bebcecb2d284461e5972eebbaf0`.
 
+The counter of the key derivation is the last byte of the AES input block
+alone, as in the public code. It wraps: the NH key takes 257 blocks here, and
+the 257th repeats the first. An input under about 4 KiB does not show the
+difference; the test vector does.
+
 ### 2.7. Match records: Future-LZ
 
 The records of a block are a sequence of varint triples that fills `statsize`
@@ -257,7 +262,7 @@ A reader rejects an archive when any of these holds:
 - the dup flag and the footer's meta fields do not agree, or the meta does
   not end at the footer;
 - `literal_bytes > origsize` in a block;
-- a varint is longer than 64 bits or passes the end of the records, or a
+- a varint is malformed (`payload.md` §1) or passes the end of the records, or a
   record breaks a rule of §2.7;
 - literals are missing or left over in a block;
 - a digest does not match;
@@ -275,8 +280,9 @@ cover it. The match lengths of the whole archive may add up to at most 4 times
 (§2.7). Without a limit, a record of a few bytes can cost the work of a
 whole block. `tests/hostile.sh` and `tests/fuzz_v6.sh` test these limits.
 
-Magic `OSR8` or `OSR9` means a newer OSREP wrote the archive, not that it is
-damaged.
+Another `OSR` magic with a higher digit (`OSR9`) means a newer OSREP wrote the
+archive, not that it is damaged. To 1.0.x that is also `OSR8` (`format-v8.md`,
+a draft).
 
 ## 4. What an encoder must do
 
