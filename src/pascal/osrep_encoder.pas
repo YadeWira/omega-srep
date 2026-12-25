@@ -2197,6 +2197,14 @@ var
   Short: Boolean;
   BSize: QWord;
   JobOpt: TEncoderOptions;
+
+  procedure NoBlockMemory;
+  begin
+    raise EOutOfMemory.Create(Format('no memory for a block of %d MB, which ' +
+      'takes about %d MB with -m%d; use a smaller -b', [BSize div 1000000,
+      EstimateEncoderBytes(BSize, 1) div 1000000, Opt.Method]));
+  end;
+
 begin
   if Opt.BlockSize = 0 then
     raise EOsrepError.Create(2, 'block size must be positive');
@@ -2345,7 +2353,7 @@ begin
           on EOutOfMemory do
           begin
             if J = 0 then
-              raise;
+              NoBlockMemory;
             Short := True;
           end;
         end;
@@ -2383,7 +2391,7 @@ begin
           Jobs[J].EncodeOne;
         end;
         if Jobs[J].NoMemory then
-          raise EOutOfMemory.Create(Jobs[J].ErrorMsg);
+          NoBlockMemory;
         if Jobs[J].ErrorMsg <> '' then
           raise EOsrepError.Create(2, Jobs[J].ErrorMsg);
       end;
