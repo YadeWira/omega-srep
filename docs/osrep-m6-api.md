@@ -110,8 +110,8 @@ R := OsrepV6Decode(Stream, StreamLen, Out, Orig);
   que probamos, el stream ocupa el 99 % de la cota.
 - `OsrepV6*` lee solo v6 y `OsrepM6*` solo v7 y v8. Con un stream de la otra
   dan `OSREP_M6_E_VERSION`, así que se puede probar una y después la otra.
-- No usa archivos. Con `-dup`, además de la salida, comprimir y descomprimir
-  guardan en memoria los datos sin duplicados.
+- No usa archivos. Con `-dup`, descomprimir guarda en memoria, además de la
+  salida, los datos sin duplicados; comprimir, solo la lista de trozos.
 - Progreso y cancelación, igual que abajo, en 1 pasada. Mientras `-dup` busca
   los trozos solo se consulta la cancelación.
 

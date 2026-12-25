@@ -100,9 +100,10 @@ The wording of messages may change too.
 - **Archives made before 0.1.2 with `-m1`, `-m2` or `-dup` from an input of
   2 GiB or more are wrong**, although the exit code was 0. Compress the
   originals again. The 32-bit programs did the same up to 0.1.2 from 4 GiB
-  on; now they refuse such an input. `-m6`, `-m0` and `-m3` to `-m5` were not
+  on; from 0.1.3 to 1.1.2 they refused 2 GiB or more, and now take any size. `-m6`, `-m0` and `-m3` to `-m5` were not
   affected.
-- **Memory:** `-m1`, `-m2` and `-dup` hold the whole input. Decoding `-m6`
+- **Memory:** up to 1.1.2, `-m1`, `-m2` and `-dup` held the whole input; now
+  they read it by parts. Decoding `-m6`
   archives keeps the data that later matches need, which grows with inputs
   that have many distant repeats. `-d -M<N>` sets a limit.
 

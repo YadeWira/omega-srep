@@ -272,14 +272,19 @@ Memory grows with the input: about 840 MB for 373 MB of input with `--for=xz`,
 
 ## Known limits
 
-- **`-m1`, `-m2` and `-dup` hold the whole input in memory.** Up to 0.1.1 they
-  wrote a wrong archive, with exit code 0, from 2 GiB of input on; 32-bit
-  programs up to 0.1.2, from 4 GiB on. A 32-bit program now refuses an input
-  of 2 GiB or more with these methods (exit 3).
+- **`-m1`, `-m2` and `-dup`** up to 0.1.1 wrote a wrong archive, with exit code
+  0, from 2 GiB of input on; 32-bit programs up to 0.1.2, from 4 GiB on. Up to
+  1.1.2 they held the whole input in memory, and a 32-bit program refused 2 GiB
+  or more. Since 1.2.0 they read the input twice, by parts, and take about 100
+  bytes of memory for each chunk (8 to 64 KiB on average).
+- **A 32-bit program has little address space**: 2 GB on 32-bit Windows and, since
+  1.2.0, 4 GB on 64-bit Windows (2 before), as on Linux. `-m3` to `-m5` use
+  fewer threads there when the blocks are large, and when memory runs out; the
+  archive is the same.
 - **`-m6` and `-m7` keep an index in memory** that grows with the input and with
   a shorter `-l`. A 32-bit program refuses (exit 3) one of 4 GiB or more: inputs
   over 4 GiB with `-l32`, 8 GiB with `-l64`, 16 GiB with `-l128`, 64 GiB with
-  `-l512`; on 32-bit Windows, with 2 GB in all, it runs out before. Up to 1.1.0
+  `-l512`; with 2 GB in all it runs out before. Up to 1.1.0
   it stopped with an access violation.
 - **stdin and read errors**: up to 1.1.1, an error while reading stdin (a failing
   disk or network share behind `osrep - out < file`) was taken for its end, and

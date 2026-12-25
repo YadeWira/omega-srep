@@ -190,28 +190,24 @@ function OsrepCompressBytes(const Data: TBytes;
   const Opt: TOsrepOptions): TBytes;
 var
   InStream, OutStream: TMemoryStream;
+  Body: TStream;
   EncOpt: TEncoderOptions;
-  Dedup: TDedupResult;
-  Work, Meta: TBytes;
+  Meta: TBytes;
 begin
   OsrepCheckOptions(Opt, True);
   EncOpt := OptionsToEncoder(Opt);
   InStream := nil;
+  Body := nil;
   OutStream := TMemoryStream.Create;
   try
+    InStream := TBytesStream.Create(Data);   { reads Data itself, no copy }
     if (Opt.Dedup = 1) or (Opt.Method in [1, 2]) then
     begin
-      BuildDedup(Data, DedupChunkerFor(Opt.Method), Dedup);
-      Work := Dedup.Body;
-      Meta := Dedup.Meta;
+      Body := BuildDedup(InStream, DedupChunkerFor(Opt.Method), Meta);
+      EncodeToStream(Body, OutStream, EncOpt, Meta);
     end
     else
-    begin
-      Work := Data;
-      Meta := nil;
-    end;
-    InStream := TBytesStream.Create(Work);   { reads Work itself, no copy }
-    EncodeToStream(InStream, OutStream, EncOpt, Meta);
+      EncodeToStream(InStream, OutStream, EncOpt);
     if OutStream.Size > Int64(High(SizeInt)) then
       raise EOsrepApiError.Create(OsrepEMemory, 'output does not fit in memory');
     SetLength(Result, MemLen(OutStream.Size));
@@ -222,6 +218,7 @@ begin
     end;
   finally
     OutStream.Free;
+    Body.Free;
     InStream.Free;
   end;
 end;
@@ -344,31 +341,20 @@ var
   Src: TStream;
   F: TOutputFile;
   EncOpt: TEncoderOptions;
-  Data: TBytes;
-  Dedup: TDedupResult;
+  Meta: TBytes;
 begin
   OsrepCheckOptions(Opt, True);
   CheckNotSameFile(InPath, OutPath);
   EncOpt := OptionsToEncoder(Opt);
-  Dedup.Meta := nil;
+  Meta := nil;
   InStream := OpenInput(InPath);
   Src := InStream;
   try
     if (Opt.Dedup = 1) or (Opt.Method in [1, 2]) then
-    begin
-      if InStream.Size > Int64(High(SizeInt)) then
-        raise EOsrepApiError.Create(OsrepEMemory, 'input is too large');
-      SetLength(Data, MemLen(InStream.Size));
-      if Length(Data) > 0 then
-        StreamReadAll(InStream, @Data[0], QWord(Length(Data)));
-      BuildDedup(Data, DedupChunkerFor(Opt.Method), Dedup);
-      Data := nil;
-      Src := TBytesStream.Create(Dedup.Body);
-      Dedup.Body := nil;
-    end;
+      Src := BuildDedup(InStream, DedupChunkerFor(Opt.Method), Meta);
     OpenOutput(F, OutPath, nil);
     try
-      EncodeToStream(Src, F.Stream, EncOpt, Dedup.Meta);
+      EncodeToStream(Src, F.Stream, EncOpt, Meta);
       KeepOutput(F);
     except
       DropOutput(F);

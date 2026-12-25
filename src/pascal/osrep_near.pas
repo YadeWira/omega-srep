@@ -1002,6 +1002,7 @@ var
 begin
   Result := 0;
   W := TNearWorker(P);
+  OsrepThreadBegin;
   while True do
   begin
     RTLEventWaitFor(W.Go);
@@ -1017,6 +1018,7 @@ constructor TNearJobs.Create(AInput: TInputCache; MinLen, Align: LongWord;
 var
   I: SizeInt;
   W: TNearWorker;
+  Id: TThreadID;
 begin
   inherited Create;
   if Threads < 1 then
@@ -1043,7 +1045,8 @@ begin
     begin
       W.Go := RTLEventCreate;
       W.Done := RTLEventCreate;
-      W.Thread := BeginThread(@NearWorkerFunc, Pointer(W));
+      W.Thread := BeginThread(@NearWorkerFunc, Pointer(W), Id,
+        OsrepThreadStack);
       if W.Thread = TThreadID(0) then
       begin
         { go on with the ones that did start }

@@ -875,10 +875,9 @@ end;
 procedure TOsrepCli.RunEncode;
 var
   InStream, OutStream: TStream;
-  BodyStream: TMemoryStream;
+  Body, Src: TStream;
   OutName: string;
-  Data: TBytes;
-  Dedup: TDedupResult;
+  Meta: TBytes;
   Snap0: TFileSnap;
   Head: array[0..3] of Byte;
   HeadN: LongInt;
@@ -916,27 +915,6 @@ var
     end;
   end;
 
-  procedure ReadAllInput;
-  var
-    S: TStream;
-  begin
-    if PosArgs[0] = '-' then
-      S := NewStdinStream
-    else
-      S := TFileStream.Create(PosArgs[0], fmOpenRead or fmShareDenyWrite);
-    try
-      if S.Size > Int64(High(SizeInt)) then
-        raise EOsrepError.Create(3, Format('-m1, -m2 and -dup hold the whole ' +
-          'input in memory: %d bytes are too many for a %d-bit program (use ' +
-          '-m6 or the 64-bit one)', [S.Size, SizeOf(Pointer) * 8]));
-      SetLength(Data, MemLen(S.Size));
-      if Length(Data) > 0 then
-        StreamReadAll(S, @Data[0], QWord(Length(Data)));
-    finally
-      S.Free;
-    end;
-  end;
-
 begin
   if Length(PosArgs) < 1 then
     CmdError('missing input file');
@@ -957,32 +935,8 @@ begin
     Snap0 := SnapFile(PosArgs[0]);
   end;
 
-  if DupMode then
-  begin
-    ReadAllInput;
-    if not Recompress and LooksLikeArchive(PByte(Data), Length(Data)) then
-      RefuseArchive;
-    InBytes := QWord(Length(Data));
-    BuildDedup(Data, DedupChunkerFor(EncOptions.Method), Dedup);
-    Data := nil;
-    BodyStream := TBytesStream.Create(Dedup.Body);  { no copy }
-    try
-      Dedup.Body := nil;
-      OutStream := CreateOutputStream(OutName);
-      try
-        Encode(BodyStream, OutStream, Dedup.Meta);
-        KeepOutput(OutStream);
-      except
-        DropOutput(OutStream);
-        raise;
-      end;
-    finally
-      BodyStream.Free;
-    end;
-    DeleteAfterSuccess(PosArgs[0], OutName, True);
-    Exit;
-  end;
-
+  Body := nil;
+  Meta := nil;
   if PosArgs[0] = '-' then
     InStream := NewStdinStream
   else
@@ -996,15 +950,22 @@ begin
         RefuseArchive;
     end;
     InBytes := QWord(InStream.Size);
+    Src := InStream;
+    if DupMode then
+    begin
+      Body := BuildDedup(InStream, DedupChunkerFor(EncOptions.Method), Meta);
+      Src := Body;
+    end;
     OutStream := CreateOutputStream(OutName);
     try
-      Encode(InStream, OutStream, nil);
+      Encode(Src, OutStream, Meta);
       KeepOutput(OutStream);
     except
       DropOutput(OutStream);
       raise;
     end;
   finally
+    Body.Free;
     InStream.Free;
   end;
   DeleteAfterSuccess(PosArgs[0], OutName, True);

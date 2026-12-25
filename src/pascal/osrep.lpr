@@ -10,6 +10,9 @@ program osrep;
   signal: the signal's own status (Windows: 130). }
 
 {$mode objfpc}{$H+}
+{$if defined(windows) and defined(cpu32)}
+{$setpeflags $20} { large address aware: up to 4 GB of memory, not 2 }
+{$endif}
 
 uses
   {$ifdef unix}cthreads, BaseUnix,{$endif}

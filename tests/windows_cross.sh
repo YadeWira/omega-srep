@@ -22,6 +22,12 @@ W32="$TMP/win/osrep-windows-x86.exe"
 [ -f "$W32" ] || fail "missing x86 exe"
 file "$W64" | grep -q 'PE32+' || fail "not a PE32+ x64 exe"
 file "$W32" | grep -q 'PE32' || fail "not a PE32 x86 exe"
+python3 - "$W32" <<'PY' || fail "the x86 exe is not large address aware"
+import struct, sys
+d = open(sys.argv[1], 'rb').read(4096)
+p = struct.unpack_from('<I', d, 0x3c)[0]
+sys.exit(0 if struct.unpack_from('<H', d, p + 22)[0] & 0x20 else 1)
+PY
 
 
 # a function that Windows XP does not have keeps the program from starting

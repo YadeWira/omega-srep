@@ -117,6 +117,9 @@ begin
       Result := OSREP_M6_E_DATA;
     end;
   LastErr := E.Message;
+  if E is EOsrepVersionError then
+    LastErr := StringReplace(LastErr, 'this version reads v6, v7 and v8',
+      'this unit reads v6', []);
 end;
 
 procedure OsrepV6ParamsDefault(out P: TOsrepV6Params; Method: LongInt);
@@ -208,9 +211,9 @@ function OsrepV6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
   out DstLen: QWord; const P: TOsrepV6Params): LongInt;
 var
   Opt: TEncoderOptions;
-  InS: TStream;
+  InS, Body: TStream;
   OutS: TOsrepFixedOut;
-  Dedup: TDedupResult;
+  Meta: TBytes;
   Chunker: TDedupChunker;
 begin
   DstLen := 0;
@@ -222,6 +225,7 @@ begin
      (SrcLen > QWord(High(PtrInt))) then
     Exit(Fail(OSREP_M6_E_ARG, 'nil buffer or input too large'));
   InS := nil;
+  Body := nil;
   OutS := nil;
   try
     try
@@ -237,22 +241,21 @@ begin
         Opt.Seed := SeedFromNumber(P.Seed)
       else
         Opt.Seed := nil;
-      Dedup.Body := nil;
-      Dedup.Meta := nil;
+      Meta := nil;
+      InS := TOsrepPtrStream.Create(Src, SrcLen);
       if P.Dup or (P.Method in [1, 2]) then
       begin
         if P.Method = 1 then
           Chunker := dcFixedWindow
         else
           Chunker := dcOrder1;
-        BuildDedupMem(Src, SizeInt(SrcLen), Chunker, Dedup);
-        InS := TOsrepPtrStream.Create(Pointer(Dedup.Body),
-          QWord(Length(Dedup.Body)));
-      end
-      else
-        InS := TOsrepPtrStream.Create(Src, SrcLen);
+        Body := BuildDedup(InS, Chunker, Meta);
+      end;
       OutS := TOsrepFixedOut.Create(Dst, DstCap);
-      EncodeToStream(InS, OutS, Opt, Dedup.Meta);
+      if Body <> nil then
+        EncodeToStream(Body, OutS, Opt, Meta)
+      else
+        EncodeToStream(InS, OutS, Opt);
       DstLen := QWord(OutS.Size);
       Result := OSREP_M6_OK;
     except
@@ -260,6 +263,7 @@ begin
         Result := FromException(E);
     end;
   finally
+    Body.Free;
     InS.Free;
     OutS.Free;
   end;

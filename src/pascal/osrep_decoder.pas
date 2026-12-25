@@ -1092,6 +1092,7 @@ begin
       BH.StatSize := GetU32LE(Buf, 8);
       BH.BlockCrc := GetU32LE(Buf, 12);
       CheckPatchBytes(Int64(I), BH);
+      MemLen(BH.OrigSize);   { it raises: 2 GiB or more in a 32-bit program }
       if QWord(BH.OrigSize) > FHeader.OriginalSize - BlockStart then
         DataError(Format('block %d: block extends past the original data', [I]));
       if (FMaxOutput > 0) and
@@ -1824,7 +1825,7 @@ var
     Covered: TBytes;
     M: TBlockMatch;
   begin
-    N := SizeInt(BH.OrigSize);
+    N := MemLen(BH.OrigSize);
     CheckMem(QWord(N) + QWord(N + 7) div 8 + QWord(Length(Payload)));
     SetLength(OutBytes, N);
     SetLength(Covered, (N + 7) div 8);
@@ -2353,9 +2354,11 @@ var
   Buf: TBytes;
   BH: TBlockHeader;
   Pos: Int64;
+  Sum: QWord;
   I: LongWord;
 begin
   Orig := 0;
+  Sum := 0;
   Patches := 0;
   LoadHeaderFooter;
   if not FIsV7 then
@@ -2372,12 +2375,19 @@ begin
     BH.OrigSize := GetU32LE(Buf, 4);
     BH.StatSize := GetU32LE(Buf, 8);
     CheckPatchBytes(Int64(I), BH);
+    if QWord(BH.OrigSize) > FHeader.OriginalSize - Sum then
+      DataError(Format('block %d: more data than the original size',
+        [Int64(I)]));
+    Inc(Sum, QWord(BH.OrigSize));
     if QWord(BH.OrigSize) > Orig then
       Orig := QWord(BH.OrigSize);
     if QWord(BH.StatSize) > Patches then
       Patches := QWord(BH.StatSize);
     Inc(Pos, OsrepBlockHeaderSize + Int64(FHeader.HashSize) +
       Int64(BH.LiteralBytes) + Int64(BH.StatSize));
+    if Pos > FDataEnd then
+      DataError(Format('block %d: payload past end of block area',
+        [Int64(I)]));
   end;
 end;
 

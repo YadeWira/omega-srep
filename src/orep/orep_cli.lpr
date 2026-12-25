@@ -14,6 +14,9 @@
 program orep_cli;
 
 {$mode objfpc}{$H+}
+{$if defined(windows) and defined(cpu32)}
+{$setpeflags $20} { large address aware: up to 4 GB of memory, not 2 }
+{$endif}
 { No I/O checks on Text files: the messages go to stderr, and a caller may
   start orep without one (FreeArc's "<stdin> <stdout>" external compressors
   pass INVALID_HANDLE_VALUE as stderr on Windows).  With checks on, the first

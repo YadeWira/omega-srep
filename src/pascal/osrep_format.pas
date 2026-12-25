@@ -169,6 +169,14 @@ procedure OsrepClearHooks;
 procedure OsrepStep(Pass, Passes: LongWord; Done, Total: QWord);
 { only the cancel hook }
 procedure OsrepCheckCancel;
+{ A thread calls it first, while there is memory: raising an exception takes a
+  little of it, and Free Pascal ends the process when there is none.  This
+  leaves it in the heap of the thread. }
+procedure OsrepThreadBegin;
+const
+  { enough for every thread of OSREP.  The default takes 4 to 8 MiB of the
+    address space for each }
+  OsrepThreadStack = 512 * 1024;
 
 implementation
 
@@ -201,6 +209,14 @@ procedure OsrepCheckCancel;
 begin
   if Assigned(HookCancel) and (HookCancel(HookUser) <> 0) then
     raise EOsrepError.Create(OsrepErrorCancelled, 'cancelled');
+end;
+
+procedure OsrepThreadBegin;
+begin
+  try
+    raise EOsrepError.Create(3, StringOfChar(' ', 200));
+  except
+  end;
 end;
 
 constructor TOsrepPtrStream.Create(P: Pointer; Len: QWord);

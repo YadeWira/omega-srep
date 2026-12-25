@@ -422,6 +422,35 @@ begin
   Check((R = OSREP_M6_OK) and Same(D, Src), 'm7 fallback: round trip');
 end;
 
+{ the memory a stream asks for comes from its block headers, which no CRC
+  covers: false ones must not ask for more than the original }
+procedure FalseHeaders;
+var
+  P: TOsrepM6Params;
+  S, T: TBytes;
+  I, K, R: LongInt;
+  Mem: QWord;
+begin
+  OsrepM6ParamsDefault(P);
+  P.BlockSize := 1 shl 16;
+  S := Encode(MakeInput(3, 200000, 8), P, R);
+  for I := 28 to 28 + 3000 do
+    for K := 0 to 2 do
+      if I + 3 <= High(S) then
+      begin
+        T := Copy(S);
+        T[I + 3] := Byte($FF shr K);
+        T[I + 2] := $FF;
+        if OsrepM6DecMemOf(@T[0], Length(T), Mem) = OSREP_M6_OK then
+          Check(Mem <= OsrepM6DecMem(False) + 200000,
+            Format('false header at %d asks for %d', [I, Mem]));
+      end;
+  T := Copy(S);
+  T[3] := Ord('9');
+  Check((OsrepM6DecMemOf(@T[0], Length(T), Mem) = OSREP_M6_E_VERSION) and
+    (Pos('v6', OsrepM6LastError) = 0), 'v9: ' + OsrepM6LastError);
+end;
+
 procedure SelfTest;
 var
   P, Q: TOsrepM6Params;
@@ -595,6 +624,7 @@ begin
   P.Threads := -1;
   Check(OsrepM6Check(P) = OSREP_M6_E_ARG, 'threads: -1 rejected');
 
+  FalseHeaders;
   HookTest;
 
 {$ifndef OSREP_NO_THREADS}   { the test's own threads crash there too }

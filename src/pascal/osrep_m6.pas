@@ -341,6 +341,9 @@ begin
     else
       Result := OSREP_M6_E_DATA;
     end;
+    if E is EOsrepVersionError then
+      LastErr := StringReplace(LastErr, 'this version reads v6, v7 and v8',
+        'this unit reads v7 and v8', []);
     if (E is EOsrepVersionError) or
        (Pos('unsupported version', E.Message) > 0) then
       Result := OSREP_M6_E_VERSION;
