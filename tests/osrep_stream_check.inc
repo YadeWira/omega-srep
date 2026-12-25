@@ -11,9 +11,27 @@ type
     function Write(const Buffer; Count: LongInt): LongInt; override;
   end;
 
+  TPipe = class(TStream)
+    Raises: Boolean;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    function GetSize: Int64; override;
+  end;
+
 var
   NoStreamCheck: Boolean = False;   { the hooks count the calls }
   StreamRounds: LongInt = 0;
+
+function TPipe.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  if Raises then
+    raise Exception.Create('no seek');
+  Result := -1;
+end;
+
+function TPipe.GetSize: Int64;
+begin
+  Result := Seek(0, soEnd);
+end;
 
 function TFlaky.Read(var Buffer; Count: LongInt): LongInt;
 begin
@@ -77,6 +95,10 @@ begin
   Check((Q = OSREP_M6_OK) and (Size = Orig) and (A.Position = 4),
     'size of a stream');
   Q := StreamDecode(A, B, Orig, 0);
+  if Q = OSREP_M6_OK then
+    Check(A.Position = A.Size, 'the input is left at its end')
+  else
+    Check(A.Position = 4, 'the input is left where it was');
   Check(Q = R, Format('stream decode: %d, in memory: %d', [Q, R]));
   if (Q = OSREP_M6_OK) and (R = OSREP_M6_OK) then
     Check((QWord(B.Size) = Orig + 4) and (B.Position = B.Size) and
@@ -91,6 +113,8 @@ end;
 procedure StreamErrors(const S, D: TBytes; const What: string);
 var
   A, B: TFlaky;
+  P: TPipe;
+  Size: QWord;
   K, Q, Kind: LongInt;
 begin
   for K := 0 to 19 do
@@ -115,8 +139,22 @@ begin
   B := NewFlaky('', nil);
   Check(StreamDecode(nil, B, Length(D), 0) = OSREP_M6_E_ARG, 'nil source');
   Check(StreamDecode(A, nil, Length(D), 0) = OSREP_M6_E_ARG, 'nil output');
+  Check(StreamDecode(A, A, Length(D), 0) = OSREP_M6_E_ARG, 'the same stream');
+  Check((A.Position = 0) and (A.Size = Length(S)), 'the same stream: changed');
   Check(StreamDecode(A, B, Length(D) + 1, 0) = OSREP_M6_E_DST, 'other size');
-  A.Position := 0;
+  Check(A.Position = 0, 'other size: the input moved');
+  { the other unit refuses it and leaves it as it was }
+  Check(OtherSize(A, Size) = OSREP_M6_E_VERSION, 'the other unit');
+  Check((A.Position = 0) and (StreamSize(A, Size) = OSREP_M6_OK) and
+    (Size = Length(D)), 'after the other unit');
+  { a pipe has no size; an exception that is not of a stream }
+  P := TPipe.Create;
+  Check(StreamSize(P, Size) = OSREP_M6_E_IO, 'a pipe as input');
+  Check(StreamDecode(A, P, Length(D), 0) = OSREP_M6_E_IO, 'a pipe as output');
+  P.Raises := True;
+  Check(StreamSize(P, Size) = OSREP_M6_E_IO, 'input that raises');
+  Check(StreamDecode(A, P, Length(D), 0) = OSREP_M6_E_IO, 'output that raises');
+  P.Free;
   Check((StreamDecode(A, B, Length(D), 1000) = OSREP_M6_E_MEM) and
     (B.Size = 0), What + ': a limit of 1000 bytes');
   A.Position := 0;
@@ -126,7 +164,8 @@ begin
   B.Free;
 end;
 
-procedure DecodeFiles(const InName, OutName: string);
+{ MaxMem > 0: prints the most the heap held, or 'mem' if it is refused }
+procedure DecodeFiles(const InName, OutName: string; MaxMem: QWord = 0);
 var
   A, B: TFileStream;
   Size: QWord;
@@ -136,10 +175,14 @@ begin
   B := TFileStream.Create(OutName, fmCreate);
   Q := StreamSize(A, Size);
   if Q = OSREP_M6_OK then
-    Q := StreamDecode(A, B, Size, 0);
+    Q := StreamDecode(A, B, Size, MaxMem);
   A.Free;
   B.Free;
-  if Q <> OSREP_M6_OK then
+  if (MaxMem > 0) and (Q = OSREP_M6_E_MEM) then
+    WriteLn('mem ', GetFPCHeapStatus.MaxHeapUsed)
+  else if MaxMem > 0 then
+    WriteLn('ok ', GetFPCHeapStatus.MaxHeapUsed);
+  if (Q <> OSREP_M6_OK) and ((MaxMem = 0) or (Q <> OSREP_M6_E_MEM)) then
   begin
     WriteLn(StdErr, 'error ', Q);
     Halt(1);

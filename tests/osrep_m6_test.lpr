@@ -14,7 +14,7 @@ program osrep_m6_test;
 
 uses
   { NO_CTHREADS: a Unix program without thread support }
-  {$ifdef unix}{$ifndef NO_CTHREADS}cthreads,{$endif}{$endif} SysUtils, Classes, osrep_m6,
+  {$ifdef unix}{$ifndef NO_CTHREADS}cthreads,{$endif}{$endif} SysUtils, Classes, osrep_m6, osrep_v6,
   osrep_format, osrep_encoder, osrep_decoder;
 
 var
@@ -96,6 +96,11 @@ end;
 function StreamDecode(A, B: TStream; Len, MaxMem: QWord): LongInt;
 begin
   Result := OsrepM6DecodeStream(A, B, Len, MaxMem);
+end;
+
+function OtherSize(A: TStream; out Len: QWord): LongInt;
+begin
+  Result := OsrepV6OrigSizeStream(A, Len);
 end;
 
 function StreamSize(A: TStream; out Len: QWord): LongInt;
@@ -733,6 +738,8 @@ begin
   end
   else if (ParamCount = 3) and (ParamStr(1) = 'decs') then
     DecodeFiles(ParamStr(2), ParamStr(3))
+  else if (ParamCount = 4) and (ParamStr(1) = 'decs') then
+    DecodeFiles(ParamStr(2), ParamStr(3), StrToQWord(ParamStr(4)))
   else if (ParamCount = 3) and (ParamStr(1) = 'dec') then
   begin
     S := LoadFile(ParamStr(2));

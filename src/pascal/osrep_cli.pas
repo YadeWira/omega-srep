@@ -296,52 +296,6 @@ begin
   Result := InputName + '.osr';
 end;
 
-type
-  { what a file looked like: a change between two snapshots means the file
-    was written to while it was being read }
-  TFileSnap = record
-    Ok: Boolean;
-    Size: Int64;
-    MTime, MTimeNs: Int64;
-  end;
-
-function SnapFile(const Name: string): TFileSnap;
-{$ifdef windows}
-var
-  D: WIN32_FILE_ATTRIBUTE_DATA;
-  W: UnicodeString;
-begin
-  FillChar(Result, SizeOf(Result), 0);
-  W := UTF8Decode(Name);
-  if not GetFileAttributesExW(PWideChar(W), GetFileExInfoStandard, @D) then
-    Exit;
-  Result.Ok := True;
-  Result.Size := Int64(D.nFileSizeHigh) shl 32 or D.nFileSizeLow;
-  Result.MTime := Int64(D.ftLastWriteTime.dwHighDateTime) shl 32 or
-    D.ftLastWriteTime.dwLowDateTime;
-end;
-{$else}
-var
-  St: Stat;
-begin
-  FillChar(Result, SizeOf(Result), 0);
-  if fpStat(Name, St) <> 0 then
-    Exit;
-  Result.Ok := True;
-  Result.Size := St.st_size;
-  Result.MTime := St.st_mtime;
-  {$ifdef linux}
-  Result.MTimeNs := St.st_mtime_nsec;
-  {$endif}
-end;
-{$endif}
-
-function SnapChanged(const A, B: TFileSnap): Boolean;
-begin
-  Result := (A.Ok <> B.Ok) or (A.Size <> B.Size) or (A.MTime <> B.MTime) or
-    (A.MTimeNs <> B.MTimeNs);
-end;
-
 { the first bytes of an OSREP archive (v6, v7 or v8) }
 function LooksLikeArchive(P: PByte; N: SizeInt): Boolean;
 var
@@ -446,7 +400,7 @@ procedure TOsrepCli.StartProgress(Counter: PQWord; Total: QWord);
 begin
   ProgCounter := Counter;
   ProgTotal := Total;
-  if (Verbose < 2) or not OsrepHasThreads then
+  if (Verbose < 2) or not OsrepHasThreads or not OsrepRoomForThread then
     Exit;
   ProgStop := RTLEventCreate;
   ProgLive := True;
@@ -695,7 +649,8 @@ end;
 function TOsrepCli.CreateOutputStream(const Name: string;
   Archive: TArchiveReader): TStream;
 var
-  F: TFileStream;
+  F: THandleStream;
+  Temp: TFileStream;
   Real: string;
 begin
   OutFile := '';
@@ -703,17 +658,16 @@ begin
   if Name = '-' then
     Exit(THandleStream.Create(OutH));
   Real := OsrepResolveLink(Name);
-  if OsrepBeginReplace(Real, F, OutFile) then
-    OutFinal := Real
+  if OsrepBeginReplace(Real, Temp, OutFile) then
+  begin
+    F := Temp;
+    OutFinal := Real;
+  end
   else
   begin
     if (Archive <> nil) and OsrepIsRegularFile(Name) then
       Archive.Verify;
-    { no lock on a device: two runs may write to /dev/null }
-    if (Name <> '') and FileExists(Name) and not OsrepIsRegularFile(Name) then
-      F := TFileStream.Create(Name, fmCreate or fmShareDenyNone)
-    else
-      F := TFileStream.Create(Name, fmCreate);
+    F := OsrepCreateFile(Name);
     { never delete a device or a pipe after an error }
     if OsrepIsRegularFile(Name) then
       OutFile := Name;
@@ -948,6 +902,8 @@ begin
   else
     InStream := TFileStream.Create(PosArgs[0], fmOpenRead or fmShareDenyWrite);
   try
+    if PosArgs[0] <> '-' then
+      OsrepCheckSized(InStream, PosArgs[0] + '; use - and give it on stdin');
     if not Recompress then
     begin
       HeadN := InStream.Read(Head[0], SizeOf(Head));

@@ -1,6 +1,6 @@
 # OSREP como librería para proyectos externos
 
-**Estado: OSREP 1.1.2, revisado el 2026-12-25.** Las secciones 2, 2.1, 3 y
+**Estado: OSREP 1.2.0, revisado el 2026-12-25.** Las secciones 2, 2.1, 3 y
 4.0 describen lo que hay; lo marcado como plan es del 2026-11-10 y no está
 hecho. La ABI es **estable desde la 1.0.0** para toda la serie 1.x: las
 funciones, los códigos de error y la forma de `osrep_options` no cambian; solo se
@@ -124,7 +124,7 @@ typedef struct osrep_options {
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
-const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.1.2" */
+const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.2.0" */
 int OSREP_CALL osrep_api_version(void);           /* desde la API 3 */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
@@ -235,7 +235,7 @@ misma forma que `srep_run`:
 ```c
 int osrep_run(int argc, char **argv, intptr_t in_handle,
               intptr_t out_handle, intptr_t err_handle);
-const char *osrep_version(void);   /* "OSREP 1.1.2" */
+const char *osrep_version(void);   /* "OSREP 1.2.0" */
 ```
 
 - `argv[0]` es el nombre del programa ("osrep") y el resto son los

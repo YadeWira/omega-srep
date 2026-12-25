@@ -37,7 +37,7 @@ const
   OsrepNearBlockSize    = 32 shl 20;   { -m7's default }
 
   { the product version, not the format version }
-  OsrepProductVersion   = '1.1.2';
+  OsrepProductVersion   = '1.2.0';
   OsrepProductDate      = '2026-12-25';
 
   OsrepHeaderSize       = 28;
@@ -129,6 +129,8 @@ type
     function GetSize: Int64; override;
   public
     constructor Create(ABase: TStream);
+    { ABase back to where it was, or to its end; False if it fails }
+    function Leave(AtEnd: Boolean): Boolean;
     function Read(var Buffer; Count: LongInt): LongInt; override;
     function Write(const Buffer; Count: LongInt): LongInt; override;
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
@@ -184,6 +186,8 @@ type
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
   end;
 
+{ raises (code 3) for a pipe or a device: it cannot be read as a file }
+procedure OsrepCheckSized(S: TStream; const Name: string);
 function GetU32LE(const Buf: TBytes; Offset: SizeInt): LongWord;
 function GetU64LE(const Buf: TBytes; Offset: SizeInt): QWord;
 procedure PutU32LE(var Buf: array of Byte; Offset: SizeInt; Value: LongWord);
@@ -235,12 +239,26 @@ procedure OsrepCheckCancel;
   little of it, and Free Pascal ends the process when there is none.  This
   leaves it in the heap of the thread. }
 procedure OsrepThreadBegin;
+{ Is there memory for one more thread?  A thread that finds none when it
+  starts or ends takes the whole process with it. }
+function OsrepRoomForThread: Boolean;
+{ Starts F(P), if there is room, and waits for it to set Ready, which it does
+  after OsrepThreadBegin: the memory that a thread takes to start is then
+  taken.  0 if it did not start. }
+function OsrepStartThread(F: TThreadFunc; P: Pointer;
+  Ready: PRTLEvent): TThreadID;
 const
   { enough for every thread of OSREP.  The default takes 4 to 8 MiB of the
     address space for each }
   OsrepThreadStack = 512 * 1024;
 
 implementation
+
+uses
+  {$ifdef windows}Windows{$else}BaseUnix{$endif};
+
+var
+  ThreadsWarm: Boolean = False;
 
 threadvar
   HookProgress: TOsrepProgressHook;
@@ -281,14 +299,120 @@ begin
   end;
 end;
 
+{ A pipe gives -1 without an exception; any exception of a caller's stream
+  is an error of the stream }
+function PositionOf(S: TStream): Int64;
+begin
+  try
+    Result := S.Position;
+  except
+    on E: Exception do
+      raise EStreamError.Create(E.Message);
+  end;
+  if Result < 0 then
+    raise EStreamError.Create('the stream cannot seek');
+end;
+
+function WarmThread(P: Pointer): PtrInt;
+begin
+  Result := 0;
+end;
+
+function OsrepRoomForThread: Boolean;
+const
+  Room = 4 shl 20;   { its stack, its heap, the C library's }
+var
+  P: Pointer;
+  Id, T: TThreadID;
+begin
+{$ifdef windows}
+  P := VirtualAlloc(nil, Room, MEM_RESERVE, PAGE_NOACCESS);
+  Result := P <> nil;
+  if Result then
+    VirtualFree(P, 0, MEM_RELEASE);
+{$else}
+  P := fpmmap(nil, Room, PROT_READ or PROT_WRITE,
+    MAP_PRIVATE or MAP_ANONYMOUS, -1, 0);
+  Result := P <> Pointer(-1);
+  if Result then
+    fpmunmap(P, Room);
+{$endif}
+  if ThreadsWarm or not Result then
+    Exit;
+  { the first thread that ends loads a library (libgcc_s with glibc): now,
+    while there is memory for it }
+  Id := TThreadID(0);
+  T := BeginThread(@WarmThread, nil, Id, OsrepThreadStack);
+  Result := T <> TThreadID(0);
+  if Result then
+  begin
+    WaitForThreadTerminate(T, 0);
+    CloseThread(T);
+    ThreadsWarm := True;
+  end;
+end;
+
+function OsrepStartThread(F: TThreadFunc; P: Pointer;
+  Ready: PRTLEvent): TThreadID;
+var
+  Id: TThreadID;
+begin
+  Result := TThreadID(0);
+  if not OsrepRoomForThread then
+    Exit;
+  Id := TThreadID(0);
+  Result := BeginThread(F, P, Id, OsrepThreadStack);
+  if Result <> TThreadID(0) then
+    RTLEventWaitFor(Ready);
+end;
+
+{ A pipe or a device as an input: they have no size (or say 0), and the
+  archive would have nothing of them. }
+procedure OsrepCheckSized(S: TStream; const Name: string);
+var
+  B: Byte;
+  N: Int64;
+begin
+  N := S.Size;
+  if (N < 0) or ((N = 0) and (S.Read(B, 1) > 0)) then
+    raise EOsrepError.Create(3, 'the input is a pipe or a device, without a ' +
+      'size: ' + Name);
+  if N = 0 then
+    S.Position := 0;
+end;
+
 constructor TOsrepSource.Create(ABase: TStream);
 begin
   inherited Create;
   FBase := ABase;
-  FStart := ABase.Position;
-  FLen := ABase.Size - FStart;
+  FStart := PositionOf(ABase);
+  try
+    FLen := ABase.Size;
+  except
+    on E: Exception do
+      raise EStreamError.Create(E.Message);
+  end;
+  if FLen < 0 then
+    raise EStreamError.Create('the stream has no size');
+  Dec(FLen, FStart);
   if FLen < 0 then
     FLen := 0;
+end;
+
+function TOsrepSource.Leave(AtEnd: Boolean): Boolean;
+var
+  P: Int64;
+begin
+  P := FStart;
+  if AtEnd then
+    Inc(P, FLen);
+  try
+    if FBase.Position <> P then
+      FBase.Position := P;
+    Result := FBase.Position = P;
+  except
+    Result := False;
+  end;
 end;
 
 function TOsrepSource.GetSize: Int64;
@@ -343,7 +467,7 @@ var
 begin
   inherited Create;
   FBase := ABase;
-  FStart := ABase.Position;
+  FStart := PositionOf(ABase);
   for I := 0 to PageCount - 1 do
     FPage[I] := -1;
 end;
@@ -571,7 +695,7 @@ end;
 function MemLen(Count: QWord): SizeInt;
 begin
   if Count > QWord(High(SizeInt)) then
-    raise EOsrepError.Create(3, Format('this needs %d bytes in memory at ' +
+    raise EOsrepMemLimit.Create(3, Format('this needs %d bytes in memory at ' +
       'once, more than a %d-bit program can have',
       [Count, SizeOf(Pointer) * 8]));
   Result := SizeInt(Count);

@@ -1177,6 +1177,7 @@ begin
   Result := 0;
   W := TEncodeWorker(P);
   OsrepThreadBegin;
+  RTLEventSetEvent(W.Done);
   while True do
   begin
     RTLEventWaitFor(W.Go);
@@ -1192,7 +1193,6 @@ procedure StartWorkers(out Pool: TEncodeWorkers; Count: SizeInt);
 var
   J: SizeInt;
   W: TEncodeWorker;
-  Id: TThreadID;
 begin
   Pool := nil;
   for J := 0 to Count - 1 do
@@ -1200,8 +1200,7 @@ begin
     W := TEncodeWorker.Create;
     W.Go := RTLEventCreate;
     W.Done := RTLEventCreate;
-    W.Thread := BeginThread(@EncodeWorkerFunc, Pointer(W), Id,
-      OsrepThreadStack);
+    W.Thread := OsrepStartThread(@EncodeWorkerFunc, Pointer(W), W.Done);
     if W.Thread = TThreadID(0) then
     begin
       RTLEventDestroy(W.Go);
@@ -1363,6 +1362,7 @@ var
 begin
   W := TLrWorker(P);
   OsrepThreadBegin;
+  RTLEventSetEvent(W.Done);
   repeat
     RTLEventWaitFor(W.Go);
     if W.Quit then
@@ -1553,7 +1553,6 @@ var
 var
   T, S: Integer;
   J: SizeInt;
-  Id: TThreadID;
 {$else}
 var
   All: TBytes;
@@ -1627,8 +1626,8 @@ begin
         Pool[J] := TLrWorker.Create;
         Pool[J].Go := RTLEventCreate;
         Pool[J].Done := RTLEventCreate;
-        Pool[J].Thread := BeginThread(@LrWorkerFunc, Pointer(Pool[J]), Id,
-          OsrepThreadStack);
+        Pool[J].Thread := OsrepStartThread(@LrWorkerFunc, Pointer(Pool[J]),
+          Pool[J].Done);
         if Pool[J].Thread = TThreadID(0) then
         begin
           { go on with the ones that did start (none: this thread) }
@@ -2205,7 +2204,7 @@ var
   BlockIndex: QWord;
   HashId, HashSize: Byte;
   StatSize: QWord;
-  ThreadCount, BudgetThreads, BatchCount, J: SizeInt;
+  ThreadCount, BudgetThreads, BatchCount, J, K: SizeInt;
   MetaOffset: QWord;
   { the bytes written so far: the meta offset, without OutStream.Position
     (0 on a pipe, and not the archive's start on a stream given at an
@@ -2222,6 +2221,13 @@ var
     raise EOutOfMemory.Create(Format('no memory for a block of %d MB, which ' +
       'takes about %d MB with -m%d; use a smaller -b', [BSize div 1000000,
       EstimateEncoderBytes(BSize, 1) div 1000000, Opt.Method]));
+  end;
+
+  procedure Again(Job: TEncodeJob);
+  begin
+    Job.NoMemory := False;
+    Job.ErrorMsg := '';
+    Job.EncodeOne;
   end;
 
 begin
@@ -2404,21 +2410,25 @@ begin
       begin
         if Jobs[J].NoMemory and (ThreadCount > 1) then
         begin
+          { alone: the ones before it are written and freed }
           Short := True;
-          Jobs[J].NoMemory := False;
-          Jobs[J].ErrorMsg := '';
-          Jobs[J].EncodeOne;
+          Again(Jobs[J]);
+          if Jobs[J].NoMemory then
+          begin
+            { and without the results of the next ones, done again later }
+            for K := J + 1 to BatchCount - 1 do
+            begin
+              Jobs[K].Payload := nil;
+              Jobs[K].NoMemory := True;
+            end;
+            StopWorkers(Pool);
+            Again(Jobs[J]);
+          end;
         end;
         if Jobs[J].NoMemory then
           NoBlockMemory;
         if Jobs[J].ErrorMsg <> '' then
           raise EOsrepError.Create(2, Jobs[J].ErrorMsg);
-      end;
-      if Short then
-        ThreadCount := (ThreadCount + 1) div 2;
-
-      for J := 0 to BatchCount - 1 do
-      begin
         SetLength(BlockHdr, OsrepBlockHeaderSize);
         PutU32LE(BlockHdr, 0, Jobs[J].LiteralSize);
         PutU32LE(BlockHdr, 4, Jobs[J].OrigSize);
@@ -2437,6 +2447,10 @@ begin
           Inc(Opt.Progress^, QWord(Jobs[J].OrigSize));
         FreeAndNil(Jobs[J]);
       end;
+      if Length(Pool) = 0 then
+        ThreadCount := 1
+      else if Short then
+        ThreadCount := (ThreadCount + 1) div 2;
       OsrepStep(1, 1, BlockStartQ, InSize);
     end;
   finally

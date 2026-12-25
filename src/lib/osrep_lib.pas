@@ -132,6 +132,8 @@ begin
     Result := OsrepEVersion
   else if E is EOsrepUnsupportedError then
     Result := OsrepEUnsupported
+  else if E is EOsrepMemLimit then
+    Result := OsrepEMemory
   else if E is EOsrepError then
     case EOsrepError(E).Code of
       2: Result := OsrepEArg;

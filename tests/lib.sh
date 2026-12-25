@@ -207,4 +207,34 @@ cmp "$TMP/dup.out" "$INPUTS/text.bin" || fail "text-dup-m3.osr content"
   fail "library decode empty-m3.osr"
 [ ! -s "$TMP/empty.out" ] || fail "empty-m3.osr content"
 
+echo "== an input that changes while it is read is an error =="
+timeout -k 5 120 python3 - "$SO" "$TMP" <<'PY' || fail "changing input"
+import ctypes, os, random, sys, threading, time
+L, T = ctypes.CDLL(sys.argv[1]), sys.argv[2]
+a = random.Random(1).randbytes(3000000)
+for method in (1, 6):
+    for change in (True, False):
+        f, o = T + '/race.in', T + '/race.fifo'
+        open(f, 'wb').write(a + a)
+        os.utime(f, (1, 1))
+        os.mkfifo(o)
+        opt = (ctypes.c_int32 * 64)()
+        L.osrep_options_default(opt)
+        opt[1] = method
+        rc = []
+        t = threading.Thread(target=lambda: rc.append(
+            L.osrep_compress_file(f.encode(), o.encode(), opt)))
+        t.start()
+        time.sleep(1)     # opening the output waits for its reader
+        if change:
+            with open(f, 'r+b') as h:
+                h.seek(1000000)
+                h.write(b'changed!')
+        n = len(open(o, 'rb').read())
+        t.join()
+        os.unlink(o)
+        if rc != [3 if change else 0] or n == 0:
+            sys.exit('method %d, change %s: %s' % (method, change, rc))
+PY
+
 echo "libosrep: all checks passed"

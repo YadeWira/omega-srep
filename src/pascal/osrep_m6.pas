@@ -151,10 +151,15 @@ function OsrepM6Decode(Src: PByte; SrcLen: QWord; Dst: PByte;
   keeping it.  The memory is about one block and 10 MiB; MaxMem > 0 refuses,
   with OSREP_M6_E_MEM and before writing, a stream that needs more.  DstLen
   must be the original size.  OSREP_M6_E_IO is an error of the streams.  On
-  an error Dst may hold part of the output. }
+  an error Dst may hold part of the output.
+  Src must have a size and allow seeking; it is left at its end, or where it
+  was if the call fails.  Dst is never made shorter: with an older, longer
+  file, set Dst.Size := Dst.Position after the call.  Src and Dst cannot be
+  the same stream or file. }
 function OsrepM6DecodeStream(Src, Dst: TStream; DstLen: QWord;
   MaxMem: QWord = 0): LongInt;
-{ OsrepM6OrigSize of a stream; its position does not change }
+{ OsrepM6OrigSize of a stream; its position does not change, also if it
+  fails: OSREP_M6_E_VERSION, then OsrepV6OrigSizeStream }
 function OsrepM6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
 
 function OsrepM6ErrorText(Code: LongInt): string;
@@ -637,13 +642,13 @@ var
   O: TOsrepReadBack;
   R: TArchiveReader;
   Info: TArchiveInfo;
-  Start: Int64;
 begin
   OrigLen := 0;
   LastErr := '';
   S := nil;
   O := nil;
   R := nil;
+  Result := OSREP_M6_E_INTERNAL;
   try
     try
       if Src = nil then
@@ -651,9 +656,14 @@ begin
         LastErr := 'nil stream';
         Exit(OSREP_M6_E_ARG);
       end;
-      Start := Src.Position;
+      if Src = Dst then
+      begin
+        LastErr := 'the input and the output are the same stream';
+        Exit(OSREP_M6_E_ARG);
+      end;
       S := TOsrepSource.Create(Src);
       R := TArchiveReader.CreateFromStream(S, False);
+      R.MemLimit := MaxMem;
       R.ReadInfo(Info);
       if not (R.Header.Version in [OsrepVersionV7, OsrepVersionV8]) then
       begin
@@ -661,9 +671,7 @@ begin
         Exit(OSREP_M6_E_VERSION);
       end;
       OrigLen := R.Header.OriginalSize;
-      if Dst = nil then
-        Src.Position := Start
-      else
+      if Dst <> nil then
       begin
         if DstLen <> OrigLen then
         begin
@@ -671,7 +679,6 @@ begin
           Exit(OSREP_M6_E_DST);
         end;
         O := TOsrepReadBack.Create(Dst);
-        R.MemLimit := MaxMem;
         R.DecodeToStream(O);
         O.Finish;
       end;
@@ -688,6 +695,12 @@ begin
   finally
     R.Free;
     O.Free;
+    if (S <> nil) and not S.Leave((Result = OSREP_M6_OK) and (Dst <> nil)) and
+       (Result = OSREP_M6_OK) then
+    begin
+      LastErr := 'cannot move in the input';
+      Result := OSREP_M6_E_IO;
+    end;
     S.Free;
   end;
 end;

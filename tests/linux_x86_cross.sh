@@ -66,6 +66,19 @@ for m in "-m6 -l32" "-m7 -l32" -m3 -m2; do
   [ "$ok" -gt 0 ] || fail "$m never had enough memory"
   echo "  $m: $ok of 12 limits were enough"
 done
+# very little: threads that cannot start or end (they took the process down)
+head -c 9000000 "$TMP/in" > "$TMP/in9"
+for m in "-t8 -m6" "-t8 -m3 -b1mb" "-t8 -m1 -b1mb" "-t64 -m0 -b300kb" "-t8 -m7"; do
+  for v in 5200 6500 8000 9500 14300 17000 18500 21500 24000 26900 31000 40000; do
+    rm -f "$TMP/low.osr"
+    rc=0
+    # shellcheck disable=SC2086
+    (ulimit -v $v; ulimit -c 0; exec timeout 60 "$BIN" $m "$TMP/in9" "$TMP/low.osr") 2>"$TMP/err" || rc=$?
+    [ $rc = 0 ] || [ $rc = 3 ] || fail "$m, $v KB: exit code $rc: $(cat "$TMP/err")"
+    [ $rc = 0 ] || [ ! -e "$TMP/low.osr" ] || fail "$m, $v KB: left its output"
+  done
+done
+echo "  very little memory: 60 runs, no crash"
 # an index of 4 GiB or more: up to 1.1.0 it got a part of its memory (an access
 # violation).  The input is a hole: it is refused before it is read.
 truncate -s 9G "$TMP/hole"

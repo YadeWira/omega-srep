@@ -230,6 +230,8 @@ class Archive:
             kind, flags, size = struct.unpack_from('<HHI', a, p)
             p += 8
             need(size <= q - p, 'section')
+            if flags & ~1 or (flags and kind != LIMITS):
+                raise Unsupported('section %d: a newer OSREP wrote this' % kind)
             if not self.sections:
                 need((kind, flags, size) == (LIMITS, 1, 16), 'limits')
                 self.limits = struct.unpack_from('<IIQ', a, p)
@@ -237,8 +239,6 @@ class Archive:
             else:
                 need(kind != LIMITS, 'second limits')
             self.sections.append((kind, flags, a[p:p + size]))
-            if flags and kind != LIMITS:
-                raise Unsupported('section %d: a newer OSREP wrote this' % kind)
             p += size
         return q + 4
 

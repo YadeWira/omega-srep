@@ -104,4 +104,59 @@ done < <(find "$ROOT/tests/fixtures/v6" -name '*.osr')
 [ "$n" -gt 0 ] || fail "no fixtures"
 echo "  $n fixtures"
 
+echo "== the memory limit against the most the heap held =="
+python3 - "$TMP" <<'PY'
+import random, struct, sys
+r = random.Random(9)
+T = sys.argv[1]
+w = [''.join(r.choices('abcdefghij', k=r.randint(2, 9))) for _ in range(3000)]
+open(T + '/words', 'w').write(' '.join(r.choices(w, k=2000000)))
+tab = []
+for i in range(256):
+    for _ in range(8):
+        i = i >> 1 ^ (0x82F63B78 if i & 1 else 0)
+    tab.append(i)
+def crc(b):
+    c = 0
+    for x in b:
+        c = tab[(c ^ x) & 255] ^ c >> 8
+    return struct.pack('<I', c)
+def vi(n):
+    o = b''
+    while n > 127:
+        o += bytes([n & 127 | 128]); n >>= 7
+    return o + bytes([n])
+def v6(blocks):
+    h = struct.pack('<IBBBBIIQ', 0x3652534F, 6, 0, 1, 0, 0, len(blocks), sum(b[0] for b in blocks))
+    o, bc, st = h + crc(h), b'', 0
+    for n, rec, lit in blocks:
+        c = crc(rec + lit); bc += c; st += len(rec)
+        o += struct.pack('<III', len(lit), n, len(rec)) + c + rec + lit
+    f = struct.pack('<IIQQI', 0x4652534F, len(blocks), st, 0, 0) + crc(bc)
+    return o + f + crc(f)
+k = 400000                        # one-byte matches: the lists are the memory
+rec = vi(0) + vi(1) + vi(k) + (vi(1) + vi(1) + vi(k)) * (k - 1)
+lit = r.randbytes(k)
+open(T + '/mem.local', 'wb').write(v6([(2 * k, rec, lit)]))
+open(T + '/mem.cross', 'wb').write(v6([(k, rec, lit), (k, b'', b'')]))
+PY
+for m in "-m0" "-m1" "-m3" "-m3 -dup" "-m5 -b1mb"; do
+  # shellcheck disable=SC2086
+  "$NAT/osrep" $m "$TMP/words" "$TMP/mem.${m//[ -]/}" >/dev/null 2>&1 || fail "words $m"
+done
+for f in "$TMP"/mem.*; do
+  ok=0 no=0
+  for l in 1 2 4 7 10 13 16 20 25 32 50 90; do
+    r=$("$NAT/osrep_v6_test" decs "$f" "$TMP/mem_out" $((l * 1000000))) || fail "${f##*/}: limit $l MB"
+    if [ "${r% *}" = ok ]; then
+      ok=$((ok + 1))
+      [ "${r#* }" -le $((l * 1000000)) ] || fail "${f##*/}: limit of $l MB, used ${r#* } bytes"
+    else
+      no=$((no + 1))
+    fi
+  done
+  [ $ok -gt 0 ] && [ $no -gt 0 ] || fail "${f##*/}: $ok accepted, $no refused"
+  echo "  ${f##*/}: $ok limits held, $no refused"
+done
+
 echo "osrep_v6: all checks passed"

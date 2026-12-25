@@ -77,6 +77,11 @@ begin
   Result := OsrepV6DecodeStream(A, B, Len, MaxMem);
 end;
 
+function OtherSize(A: TStream; out Len: QWord): LongInt;
+begin
+  Result := OsrepM6OrigSizeStream(A, Len);
+end;
+
 function StreamSize(A: TStream; out Len: QWord): LongInt;
 begin
   Result := OsrepV6OrigSizeStream(A, Len);
@@ -497,6 +502,8 @@ begin
   end
   else if (ParamCount = 3) and (ParamStr(1) = 'decs') then
     DecodeFiles(ParamStr(2), ParamStr(3))
+  else if (ParamCount = 4) and (ParamStr(1) = 'decs') then
+    DecodeFiles(ParamStr(2), ParamStr(3), StrToQWord(ParamStr(4)))
   else if (ParamCount = 3) and (ParamStr(1) = 'dec') then
   begin
     S := Decode(LoadFile(ParamStr(2)), R);

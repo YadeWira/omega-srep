@@ -85,12 +85,19 @@ function OsrepV6Decode(Src: PByte; SrcLen: QWord; Dst: PByte;
 { The same from a stream to a stream, as OsrepM6DecodeStream: Src from its
   position to its end, Dst from its position on, readable and seekable (a file
   opened with fmCreate is).  -dup needs no temporary file: repeated chunks are
-  read back from Dst.  The memory is about two blocks, 9 MiB and, with -dup,
-  the chunk list; MaxMem > 0 is a limit (OSREP_M6_E_MEM), and a v6 stream
-  may pass it after part of the output is written. }
+  read back from Dst.  The memory is about two blocks and 32 bytes for
+  each match of a block; with -dup, 9 MiB and 5 times the chunk list more.
+  MaxMem > 0 is a limit (OSREP_M6_E_MEM).  For the streams of OSREP it is
+  checked before writing; one with matches from block to block may pass it
+  after a part of the output.
+  Src must have a size and allow seeking; it is left at its end, or where it
+  was if the call fails.  Dst is never made shorter: with an older, longer
+  file, set Dst.Size := Dst.Position after the call.  Src and Dst cannot be
+  the same stream or file. }
 function OsrepV6DecodeStream(Src, Dst: TStream; DstLen: QWord;
   MaxMem: QWord = 0): LongInt;
-{ OsrepV6OrigSize of a stream; its position does not change }
+{ OsrepV6OrigSize of a stream; its position does not change, also if it
+  fails }
 function OsrepV6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
 
 function OsrepV6ErrorText(Code: LongInt): string;
@@ -358,13 +365,13 @@ var
   O: TOsrepReadBack;
   R: TArchiveReader;
   Info: TArchiveInfo;
-  Start: Int64;
 begin
   OrigLen := 0;
   LastErr := '';
   S := nil;
   O := nil;
   R := nil;
+  Result := OSREP_M6_E_INTERNAL;
   try
     try
       if Src = nil then
@@ -372,17 +379,20 @@ begin
         LastErr := 'nil stream';
         Exit(OSREP_M6_E_ARG);
       end;
-      Start := Src.Position;
+      if Src = Dst then
+      begin
+        LastErr := 'the input and the output are the same stream';
+        Exit(OSREP_M6_E_ARG);
+      end;
       S := TOsrepSource.Create(Src);
       R := TArchiveReader.CreateFromStream(S, False);
+      R.MemLimit := MaxMem;
       R.ReadInfo(Info);
       if R.Header.Version <> OsrepVersion then
         Exit(Fail(OSREP_M6_E_VERSION,
           'a v7 or v8 stream (-m6, -m7): osrep_m6 reads them'));
       OrigLen := Info.OutputSize;
-      if Dst = nil then
-        Src.Position := Start
-      else
+      if Dst <> nil then
       begin
         if DstLen <> OrigLen then
         begin
@@ -390,7 +400,6 @@ begin
           Exit(OSREP_M6_E_DST);
         end;
         O := TOsrepReadBack.Create(Dst);
-        R.MemLimit := MaxMem;
         R.DecodeToStream(O);
         O.Finish;
       end;
@@ -407,6 +416,12 @@ begin
   finally
     R.Free;
     O.Free;
+    if (S <> nil) and not S.Leave((Result = OSREP_M6_OK) and (Dst <> nil)) and
+       (Result = OSREP_M6_OK) then
+    begin
+      LastErr := 'cannot move in the input';
+      Result := OSREP_M6_E_IO;
+    end;
     S.Free;
   end;
 end;

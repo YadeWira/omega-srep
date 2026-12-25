@@ -50,6 +50,9 @@ type
     FSize: Int64;
     FMaxOutput: QWord;
     FMemLimit: QWord;
+    FMemBase: QWord;      { what a caller of the block decoders holds }
+    FRecords: SizeInt;    { of the last block parsed }
+    FLocalPeak: QWord;    { ScanBlockLocality: the most DecodeBlocks holds }
     FTempDir: string;
     FNoTempFiles: Boolean;
     FHeader: TArchiveHeader;
@@ -663,6 +666,11 @@ begin
     N := GetU32LE(Buf, 4);
     if Int64(N) > Stop - P - 8 then
       DataError('an extension section does not fit in its area');
+    { a newer OSREP may put anything here, also before the limits }
+    if (GetU32LE(Buf, 0) shr 17 <> 0) or ((Buf[2] <> 0) and
+       (GetU32LE(Buf, 0) and $FFFF <> OsrepExtLimits)) then
+      raise EOsrepVersionError.Create(4, Format('the archive needs a newer ' +
+        'OSREP (extension %d)', [LongWord(Buf[0]) + LongWord(Buf[1]) shl 8]));
     if FHasLimits <> (GetU32LE(Buf, 0) and $FFFF <> OsrepExtLimits) then
       DataError('the limits of the archive are not its first section');
     if not FHasLimits then
@@ -680,9 +688,6 @@ begin
       Inc(P, 8 + Int64(N));
       Continue;
     end;
-    if (Buf[2] <> 0) or (Buf[3] <> 0) then
-      raise EOsrepVersionError.Create(4, Format('the archive needs a newer ' +
-        'OSREP (extension %d)', [LongWord(Buf[0]) + LongWord(Buf[1]) shl 8]));
     Inc(P, 8 + Int64(N));
   end;
   Inc(Pos, Int64(Size) + 8);
@@ -1002,7 +1007,7 @@ begin
     Inc(P, QWord(GetU32LE(Buf, 4)));
     if QWord(GetU32LE(Buf, 4)) > MaxOrig then
       MaxOrig := QWord(GetU32LE(Buf, 4));
-    if FMemLimit > 0 then
+    if (FMemLimit > 0) and (Back = nil) and (Target = nil) then
     begin
       if I = 1 then
         SetLength(BlockEnds, FHeader.BlockCount);
@@ -1405,6 +1410,7 @@ var
   UniqueLens: array of LongWord;
   Total, Body: QWord;
 begin
+  CheckMem(QWord(FFooter.MetaSize) * 3);
   ReadMeta(Meta);
   if Length(Meta) < 24 + 4 then
     DataError('dup meta is too short');
@@ -1776,6 +1782,19 @@ begin
   MergeSort(0, High(A));
 end;
 
+{ The varints of a block's records end in a byte below 128, three a record:
+  an array for the records without growing it, which takes up to 3 times
+  its size }
+function CountRecords(const Payload: TBytes; From, Stop: SizeInt): SizeInt;
+var
+  I: SizeInt;
+begin
+  Result := 0;
+  for I := From to Stop - 1 do
+    Inc(Result, Ord(Payload[I] < $80));
+  Result := Result div 3;
+end;
+
 { Parses one block's record stream.  Returns False when any match leaves its
   own block (the cross-block Future-LZ case); the caller then uses the global
   decoder.  With Collect=True the relative matches are stored for the
@@ -1811,6 +1830,13 @@ begin
   Result := True;
   Count := 0;
   RecIndex := 0;
+  if Collect then
+  begin
+    Count := CountRecords(Payload, RecStart, RecEnd);
+    MemLen(QWord(Count) * SizeOf(TBlockMatch));
+    SetLength(Matches, Count);
+    Count := 0;
+  end;
   RunningSkip := 0;
   P := RecStart;
   while P < RecEnd do
@@ -1856,13 +1882,6 @@ begin
     end;
     if Result and Collect then
     begin
-      if Count = Length(Matches) then
-      begin
-        if Count = 0 then
-          SetLength(Matches, 1024)
-        else
-          SetLength(Matches, Count * 2);
-      end;
       Matches[Count].Src := LongWord(Src - BlockStart);
       Matches[Count].Dst := LongWord(Dst - BlockStart);
       Matches[Count].Len := LongWord(Len);
@@ -1875,6 +1894,7 @@ begin
     DataError('records do not end at statsize');
   if Collect then
     SetLength(Matches, Count);
+  FRecords := RecIndex;
 end;
 
 { First pass over the block headers and records, before anything is allocated
@@ -1895,8 +1915,10 @@ var
   BH: TBlockHeader;
   PayloadLen, BlockStart, SumLit, Before: QWord;
   Matches: TBlockMatchArray;
+  Need: QWord;
 begin
   Result := True;
+  FLocalPeak := 0;
   Pos := FBlocksStart;
   BlockStart := 0;
   SumLit := 0;
@@ -1932,10 +1954,16 @@ begin
     if (BH.StatSize = 0) <> (BH.LiteralBytes = BH.OrigSize) then
       Result := False;
 
+    { DecodeOneBlock: the output, its bitmap, the payload, and the matches
+      twice, to sort them }
+    Need := QWord(BH.OrigSize) + (QWord(BH.OrigSize) + 7) div 8 + PayloadLen;
     if BH.StatSize > 0 then
     begin
       { the digest and the records; the literals are not read here }
       BH.LiteralBytes := 0;
+      if FMemLimit > 0 then
+        Records := nil;
+      CheckMem(FMemBase + PayloadLen - GetU32LE(Buf, 0));
       SetLength(Records, MemLen(PayloadLen - GetU32LE(Buf, 0)));
       ReadExact(FStream, Records[0], Length(Records),
         Format('block %d payload', [I]));
@@ -1949,7 +1977,10 @@ begin
       if FMatchBytes - Before <>
          QWord(BH.OrigSize) - QWord(GetU32LE(Buf, 0)) then
         Result := False;
+      Inc(Need, QWord(FRecords) * (2 * SizeOf(TBlockMatch)));
     end;
+    if Need > FLocalPeak then
+      FLocalPeak := Need;
     Inc(Pos, Int64(PayloadLen));
     Inc(SumLit, QWord(GetU32LE(Buf, 0)));
     Inc(BlockStart, QWord(BH.OrigSize));
@@ -1982,7 +2013,6 @@ var
     M: TBlockMatch;
   begin
     N := MemLen(BH.OrigSize);
-    CheckMem(QWord(N) + QWord(N + 7) div 8 + QWord(Length(Payload)));
     SetLength(OutBytes, N);
     SetLength(Covered, (N + 7) div 8);
     if N > 0 then
@@ -2045,6 +2075,7 @@ var
 
 begin
   Data := nil;
+  CheckMem(FMemBase + FLocalPeak);
   if OutStream = nil then
   begin
     if FHeader.OriginalSize > QWord(High(SizeInt)) then
@@ -2081,8 +2112,13 @@ begin
       QWord(BH.LiteralBytes);
     if PayloadLen > QWord(FDataEnd - Pos) then
       DataError(Format('block %d: payload past end of block area', [I]));
-    if PayloadLen > QWord(High(SizeInt)) then
-      DataError(Format('block %d: payload is too large', [I]));
+    if FMemLimit > 0 then
+    begin
+      { resizing an array holds the old one and the new one }
+      Payload := nil;
+      Matches := nil;
+      OutBytes := nil;
+    end;
     SetLength(Payload, MemLen(PayloadLen));
     if PayloadLen > 0 then
       ReadExact(FStream, Payload[0], SizeInt(PayloadLen),
@@ -2144,8 +2180,17 @@ var
   Active: array of TMatch;
   Win: TBytes;
   WinBase, WinLen, P, RunEnd, SrcAbs, SinceCompact: QWord;
-  K, A, L, Run, LitPos, LitStart, SrcOff, DstOff: SizeInt;
+  K, A, L, Run, LitPos, LitStart, SrcOff, DstOff, Need: SizeInt;
   M: PMatch;
+
+  { More is about to be allocated.  An array that is resized counts twice:
+    the old one is still there. }
+  procedure Grow(More: QWord);
+  begin
+    if FMemLimit > 0 then
+      CheckMem(FMemBase + QWord(Length(Win)) + QWord(Length(Payload)) +
+        QWord(Length(Pending.Items) + Length(Active)) * SizeOf(TMatch) + More);
+  end;
 
   procedure CompactWindow;
   var
@@ -2227,8 +2272,9 @@ begin
         QWord(BH.LiteralBytes);
       if PayloadLen > QWord(FDataEnd - Pos) then
         DataError(Format('block %d: payload past end of block area', [I]));
-      if PayloadLen > QWord(High(SizeInt)) then
-        DataError(Format('block %d: payload is too large', [I]));
+      if FMemLimit > 0 then
+        Payload := nil;
+      Grow(PayloadLen);
       SetLength(Payload, MemLen(PayloadLen));
       if PayloadLen > 0 then
         ReadExact(FStream, Payload[0], SizeInt(PayloadLen),
@@ -2246,10 +2292,22 @@ begin
         raise EOsrepError.Create(6, 'original size exceeds max_output');
 
       OsrepStep(1, 1, BlockStart, FHeader.OriginalSize);
+      Need := Pending.Count;
+      if QWord(FHeader.HashSize) + QWord(BH.StatSize) <= PayloadLen then
+        Inc(Need, CountRecords(Payload, FHeader.HashSize,
+          SizeInt(FHeader.HashSize) + SizeInt(BH.StatSize)));
+      if Need > Length(Pending.Items) then
+      begin
+        if Need < Length(Pending.Items) + Length(Pending.Items) div 2 then
+          Need := Length(Pending.Items) + Length(Pending.Items) div 2;
+        Grow(QWord(Need) * SizeOf(TMatch));
+        MemLen(QWord(Need) * SizeOf(TMatch));
+        SetLength(Pending.Items, Need);
+      end;
       ParseStreamRecords(BH, Payload, BlockStart, Pending);
 
       { Grow the window by exactly this block and produce its bytes. }
-      CheckMem(WinLen + QWord(BH.OrigSize) + QWord(Length(Payload)));
+      Grow(WinLen + QWord(BH.OrigSize));
       SetLength(Win, MemLen(WinLen + QWord(BH.OrigSize)));
 
       { Active: the matches that start at or before the position and did not
@@ -2262,6 +2320,7 @@ begin
         P := BlockStart + QWord(K);
         while (Pending.Count > 0) and (Pending.Items[0].Dst <= P) do
         begin
+          Grow((Length(Active) + 1) * SizeOf(TMatch));
           SetLength(Active, Length(Active) + 1);
           HeapPop(Pending, Active[High(Active)]);
         end;
@@ -2350,7 +2409,10 @@ begin
         CompactWindow;
         SinceCompact := 0;
         if QWord(Length(Win)) > WinLen then
+        begin
+          Grow(WinLen);
           SetLength(Win, MemLen(WinLen));
+        end;
       end;
 
       Inc(FSumOrig, QWord(BH.OrigSize));
@@ -2593,6 +2655,8 @@ begin
 end;
 
 procedure TArchiveReader.DecodeToStream(OutStream: TStream);
+const
+  MemSmall = 1 shl 18;   { buffers and objects }
 var
   Body, Dummy, Meta: TBytes;
   BodyFile: TStream;
@@ -2607,6 +2671,7 @@ begin
     DecodeV7(OutStream, Dummy);
     Exit;
   end;
+  FMemBase := MemSmall;
   AllLocal := ScanBlockLocality;
   if (FHeader.Flags and 1) = 0 then
   begin
@@ -2619,11 +2684,13 @@ begin
 
   if OutStream is TOsrepReadBack then
   begin
+    { the list three times while it is checked, its lengths and positions }
+    Inc(FMemBase, QWord(FFooter.MetaSize) * 5 + TOsrepReadBack.MemoryUse);
+    CheckMem(FMemBase);
     ReadMeta(Meta);
     Total := DupOutputSize;   { it checks the whole list }
     if (FMaxOutput > 0) and (Total > FMaxOutput) then
       raise EOsrepError.Create(6, 'dup output exceeds max_output');
-    CheckMem(QWord(Length(Meta)) * 4 + TOsrepReadBack.MemoryUse);
     Dup := TDupOutput.Create(TOsrepReadBack(OutStream), Meta);
     try
       if AllLocal then

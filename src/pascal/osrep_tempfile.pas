@@ -44,6 +44,23 @@ procedure OsrepEndReplace(const Temp, Name: string);
 function OsrepResolveLink(const Name: string): string;
 { True for an existing regular file (links are followed) }
 function OsrepIsRegularFile(const Name: string): Boolean;
+{ Name to write to.  fmCreate opens it to read first, on Unix, and on a pipe
+  that waits for ever: a pipe or a device is only opened to write, and not
+  locked (two runs may write to /dev/null). }
+function OsrepCreateFile(const Name: string): THandleStream;
+
+type
+  { what a file looked like: a change between two snapshots means the file
+    was written to while it was being read }
+  TFileSnap = record
+    Ok: Boolean;
+    Size: Int64;
+    MTime, MTimeNs: Int64;
+  end;
+
+function SnapFile(const Name: string): TFileSnap;
+function SnapChanged(const A, B: TFileSnap): Boolean;
+
 implementation
 
 uses
@@ -51,6 +68,43 @@ uses
 
 var
   Counter: LongInt = 0;
+
+function SnapFile(const Name: string): TFileSnap;
+{$ifdef windows}
+var
+  D: WIN32_FILE_ATTRIBUTE_DATA;
+  W: UnicodeString;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  W := UTF8Decode(Name);
+  if not GetFileAttributesExW(PWideChar(W), GetFileExInfoStandard, @D) then
+    Exit;
+  Result.Ok := True;
+  Result.Size := Int64(D.nFileSizeHigh) shl 32 or D.nFileSizeLow;
+  Result.MTime := Int64(D.ftLastWriteTime.dwHighDateTime) shl 32 or
+    D.ftLastWriteTime.dwLowDateTime;
+end;
+{$else}
+var
+  St: Stat;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  if fpStat(Name, St) <> 0 then
+    Exit;
+  Result.Ok := True;
+  Result.Size := St.st_size;
+  Result.MTime := St.st_mtime;
+  {$ifdef linux}
+  Result.MTimeNs := St.st_mtime_nsec;
+  {$endif}
+end;
+{$endif}
+
+function SnapChanged(const A, B: TFileSnap): Boolean;
+begin
+  Result := (A.Ok <> B.Ok) or (A.Size <> B.Size) or (A.MTime <> B.MTime) or
+    (A.MTimeNs <> B.MTimeNs);
+end;
 
 destructor TOsrepTempStream.Destroy;
 begin
@@ -99,6 +153,31 @@ begin
 {$endif}
   end;
   raise EOsrepError.Create(3, 'cannot create a temporary file in ' + Base);
+end;
+
+function OsrepCreateFile(const Name: string): THandleStream;
+{$ifndef windows}
+var
+  St: Stat;
+  H: cint;
+begin
+  if (fpStat(Name, St) = 0) and not fpS_ISREG(St.st_mode) and
+     not fpS_ISDIR(St.st_mode) then
+  begin
+    repeat
+      H := fpOpen(Name, O_WRONLY);
+    until (H >= 0) or (fpGetErrno <> ESysEINTR);
+    if H < 0 then
+      raise EFCreateError.CreateFmt('Unable to create file "%s": %s',
+        [Name, SysErrorMessage(fpGetErrno)]);
+    Exit(TOsrepTempStream.Create(H));   { it closes the handle }
+  end;
+{$else}
+begin
+  if FileExists(Name) and not OsrepIsRegularFile(Name) then
+    Exit(TFileStream.Create(Name, fmCreate or fmShareDenyNone));
+{$endif}
+  Result := TFileStream.Create(Name, fmCreate);
 end;
 
 function SameExistingFile(const A, B: string): Boolean;

@@ -101,6 +101,33 @@ set -e
 [ ! -e "$TMP/dir.osr" ] || fail "read error on stdin: an output was left"
 empty_t
 
+echo "== a pipe as a named input: refused, not an empty archive =="
+mkfifo "$TMP/ff"
+for m in -m0 -m1 -m3 "-m3 -dup" -m6 -m7; do
+  rc=0
+  cat "$TMP/bad.osr" > "$TMP/ff" 2>/dev/null & w=$!
+  # shellcheck disable=SC2086
+  timeout 60 "$OSREP" $m "$TMP/ff" "$TMP/ff.osr" >/dev/null 2>"$TMP/err" || rc=$?
+  wait "$w" || true
+  [ "$rc" = 3 ] || fail "pipe, $m: exit $rc ($(cat "$TMP/err"))"
+  grep -q "stdin" "$TMP/err" || fail "pipe, $m: $(cat "$TMP/err")"
+  [ ! -e "$TMP/ff.osr" ] || fail "pipe, $m: an output was left"
+done
+
+echo "== a pipe as a named output =="
+for m in -m0 -m1 -m3 -m6 -m7; do
+  timeout 60 cat "$TMP/ff" > "$TMP/ff.osr" & w=$!
+  timeout 60 "$OSREP" $m "$TMP/bad.osr" "$TMP/ff" --recompress >/dev/null 2>"$TMP/err" || \
+    fail "output to a pipe, $m: $(cat "$TMP/err")"
+  wait "$w"
+  timeout 60 cat "$TMP/ff" > "$TMP/ff.out" & w=$!
+  timeout 60 "$OSREP" -d "$TMP/ff.osr" "$TMP/ff" >/dev/null 2>"$TMP/err" || \
+    fail "restore to a pipe, $m: $(cat "$TMP/err")"
+  wait "$w"
+  cmp "$TMP/bad.osr" "$TMP/ff.out" || fail "pipes, $m"
+done
+rm -f "$TMP/ff.osr" "$TMP/ff.out"
+
 echo "== --temp errors =="
 set +e
 "$OSREP" -d --temp="$TMP/nonexistent" - - < "$TMP/small.pipe.osr" >/dev/null 2>&1

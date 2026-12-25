@@ -132,11 +132,19 @@ R := OsrepM6DecodeStream(Src, Dst, Orig, MaxMem);   { MaxMem = 0: sin límite }
 - **`Dst` tiene que poder leerse y moverse** (`fmCreate` sirve): en lugar de
   guardar en memoria lo que se repite, el decoder lo relee de ahí. No crea
   archivos temporales, tampoco con `-dup`.
+- `Src` tiene que tener tamaño y poder moverse (una tubería no sirve). Queda en
+  su final o, si la llamada falla, donde estaba: se puede probar una unidad y
+  después la otra.
+- **`Dst` nunca se acorta.** Si era un archivo más largo, pon
+  `Dst.Size := Dst.Position` al terminar. `Src` y `Dst` no pueden ser el mismo
+  `TStream` (`OSREP_M6_E_ARG`) ni el mismo archivo.
 - Memoria: con v7 y v8, un bloque, sus diferencias y 9 MiB; con v6, unos dos
-  bloques, 9 MiB y, con `-dup`, la lista de trozos. Un programa de 32 bits con
+  bloques y 32 bytes por cada match de un bloque y, con `-dup`, 9 MiB y 5 veces
+  la lista de trozos. Un programa de 32 bits con
   2,6 GB midió 18 MB con `-m6`, 49 con `-m7` y 30 con `-m1`.
-- `MaxMem` da `OSREP_M6_E_MEM` si no alcanza. Con v7 y v8, antes de escribir
-  nada; con v6 puede ser a mitad de la salida.
+- `MaxMem` da `OSREP_M6_E_MEM` si no alcanza. Con lo que escribe
+  OSREP, antes de escribir nada; un stream v6 ajeno, con matches de un bloque a
+  otro, puede darlo a mitad de la salida.
 - **`OSREP_M6_E_IO` = 8** (nuevo): falló la lectura o la escritura de un
   `TStream`, por ejemplo con el disco lleno. No es un stream dañado.
 - `Orig` se comprueba igual que en memoria (`OSREP_M6_E_DST`), y valen el

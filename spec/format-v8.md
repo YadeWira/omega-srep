@@ -18,8 +18,8 @@ v8 is v7 (`format-v7.md`) plus three things:
 - **Extensions.** A place for later additions, so that they do not need
   another format.
 
-Everything not said here is as in v7. A v8 archive with no patches and no
-extensions but the limits differs from the v7 one only in the magic, the
+Everything not said here is as in v7. A v8 archive with no patch areas
+(`patch_bytes` = 0 in every block) and no extensions but the limits differs from the v7 one only in the magic, the
 version, `header_crc` and the 32 bytes of the extension area.
 
 ## Layout
@@ -65,7 +65,10 @@ the only one defined; it is always there, and always the first.
 - `ext_size` is 16 MiB (16,777,216) at most.
 
 The CRC of the area comes first, then the sections in order; the first
-problem decides the error.
+problem decides the error. In each section: that it fits in the area, then the
+reserved flags and the critical types, then the rules of the limits. So a
+critical section of a newer OSREP is "needs a newer OSREP" also before the
+limits, and a reserved flag also on them.
 
 ### Section 1: the limits
 
@@ -140,7 +143,7 @@ Those of v7, with `patch_bytes` in place of the rule `statsize = 0`, and:
   with a wrong `ext_crc`;
 - a section that does not fit in the area;
 - an extension area that does not start with the limits (but see the draft of
-  1.1.x, with `ext_size` = 0), a section of type 1 with other `flags` or `size`,
+  1.1.x, with `ext_size` = 0), a section of type 1 that is not critical or has other `size`,
   or a second one;
 - `max_origsize` over 268,435,456;
 - a block with an `origsize` or a `patch_bytes`, or a match with a distance, over
@@ -153,17 +156,17 @@ Those of v7, with `patch_bytes` in place of the rule `statsize = 0`, and:
 - a skip that leaves no matched byte in the block for its patch;
 - value bytes missing or left over.
 
-`--verify` checks the extension area with the limits, the table, every block CRC, the bound of
-`patch_bytes`, the sizes and the footer. As in v7, it does not rebuild the
+`--verify` checks the extension area with the limits, the table, every block
+CRC, the bound of `patch_bytes`, the sizes and the footer. As in v7, it does not rebuild the
 data, and it does not read the patches.
 
 ## Decoder memory (not part of the format)
 
-As in v7, plus the patch area of one block, up to `max_patch_bytes`. A decoder that writes in
-place, like the embeddable unit, needs that area too.
+As in v7, plus the patch area of one block, up to `max_patch_bytes`. A decoder that
+writes in place, like the embeddable unit, needs that area too.
 
-As in v7, a valid archive of a few hundred bytes can need gigabytes, for the pages between two distant repeats, and write any
-amount. A reader may refuse an archive for its memory or its output size
+As in v7, a valid archive of a few hundred bytes can need gigabytes, for
+the pages between two distant repeats, and write any amount. A reader may refuse an archive for its memory or its output size
 (`-M` does, before it writes anything). Use such a limit on archives that are
 not trusted.
 

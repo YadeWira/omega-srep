@@ -268,7 +268,7 @@ end;
   failed call leaves nothing behind, as in the command line. }
 type
   TOutputFile = record
-    Stream: TFileStream;
+    Stream: THandleStream;
     Path: string;     { what is being written; '' = nothing to delete }
     Final: string;    { the file Path replaces, or '' }
   end;
@@ -276,6 +276,7 @@ type
 procedure OpenOutput(out F: TOutputFile; const OutPath: string;
   Archive: TArchiveReader);
 var
+  Temp: TFileStream;
   Real: string;
 begin
   F.Stream := nil;
@@ -283,8 +284,9 @@ begin
   F.Final := '';
   Real := OsrepResolveLink(OutPath);
   try
-    if OsrepBeginReplace(Real, F.Stream, F.Path) then
+    if OsrepBeginReplace(Real, Temp, F.Path) then
     begin
+      F.Stream := Temp;
       F.Final := Real;
       Exit;
     end;
@@ -296,7 +298,7 @@ begin
   if (Archive <> nil) and OsrepIsRegularFile(OutPath) then
     Archive.Verify;
   try
-    F.Stream := TFileStream.Create(OutPath, fmCreate);
+    F.Stream := OsrepCreateFile(OutPath);
   except
     on E: Exception do
       raise EOsrepApiError.Create(OsrepEIo,
@@ -342,19 +344,26 @@ var
   F: TOutputFile;
   EncOpt: TEncoderOptions;
   Meta: TBytes;
+  Snap: TFileSnap;
 begin
   OsrepCheckOptions(Opt, True);
   CheckNotSameFile(InPath, OutPath);
   EncOpt := OptionsToEncoder(Opt);
   Meta := nil;
+  Snap := SnapFile(InPath);
   InStream := OpenInput(InPath);
   Src := InStream;
   try
+    OsrepCheckSized(InStream, InPath);
     if (Opt.Dedup = 1) or (Opt.Method in [1, 2]) then
       Src := BuildDedup(InStream, DedupChunkerFor(Opt.Method), Meta);
     OpenOutput(F, OutPath, nil);
     try
       EncodeToStream(Src, F.Stream, EncOpt, Meta);
+      { it is read more than once: an archive of neither }
+      if SnapChanged(Snap, SnapFile(InPath)) then
+        raise EOsrepApiError.Create(OsrepEIo,
+          'the input changed while it was being compressed: ' + InPath);
       KeepOutput(F);
     except
       DropOutput(F);
