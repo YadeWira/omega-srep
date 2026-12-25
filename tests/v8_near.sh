@@ -7,7 +7,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-mkdir -p "$W"/{o,n,c}
+mkdir -p "$W"/{o,n,c,r,fx}
 for f in osrep_cdc osrep_match osrep_lr osrep_vhash_nh osrep_crc_native; do
   gcc -O3 -fno-builtin -fno-stack-protector -c "src/c/$f.c" -o "$W/o/$f.o" || exit 1
 done
@@ -51,4 +51,9 @@ for o in ([], ['-b64kb'], ['-b5000b', '-l64', '--align=1'], ['-hash-', '-l32']):
     assert osr_decoder.decode(a) == d, o
     assert len(a) < len(d) * .5, (o, len(a))
 PY
+echo "== pinned archives of the draft, and the build without C =="
+bash tests/gen_corpus.sh "$W/fx" > "$W/g.log" 2>&1 || { tail "$W/g.log"; echo FAIL; exit 1; }
+python3 tests/fixtures/v8/inputs.py "$W/fx" || { echo FAIL; exit 1; }
+fpc -Mobjfpc -O2 -Sh -dOSREP_NO_NATIVE -Fusrc/pascal -FU"$W/r" -FE"$W/r" src/pascal/osrep.lpr > "$W/r.log" 2>&1 || { tail "$W/r.log"; exit 1; }
+python3 tests/v8_fixtures.py check "$W/fx" "$W/c/osrep" "$W/r/osrep" || { echo FAIL; exit 1; }
 echo "v8_near: OK"

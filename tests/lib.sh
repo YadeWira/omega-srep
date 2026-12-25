@@ -110,6 +110,33 @@ for name in text mixed zeros random tiny; do
   done
 done
 
+echo "== method 7 == the CLI's -m7 (v8, draft), and read back =="
+python3 - "$TMP/near.bin" <<'PY'
+import random, sys
+r = random.Random(6); a = r.randbytes(1500000); out = bytearray(a)
+for v in range(2):
+    b = bytearray(a)
+    for k in range(500):
+        p = r.randrange(len(b) - 4); b[p:p + 4] = r.randbytes(4)
+    out += b
+open(sys.argv[1], 'wb').write(out)
+PY
+for name in text mixed zeros random tiny near; do
+  f="$CORPUS/$name.bin"; [ "$name" = near ] && f="$TMP/near.bin"
+  for o in "0 0 1:-m7" "64 1 1:-m7 -l64 --align=1" "0 0 4:-m7 -t4"; do
+    # shellcheck disable=SC2086
+    "$CLI" ${o#*:} "$f" "$TMP/cli8.osr" || fail "CLI ${o#*:} $name"
+    [ "$(head -c 4 "$TMP/cli8.osr")" = "OSR8" ] || fail "not v8: $name"
+    # shellcheck disable=SC2086
+    "$TMP/test_lib" --emit-m7 ${o%%:*} "$f" "$TMP/lib8.osr" || fail "library method 7 $name $o"
+    cmp "$TMP/cli8.osr" "$TMP/lib8.osr" || fail "method 7 differs: $name $o"
+    cmp "$TMP/cli8.osr" "$TMP/lib8.osr.file" || fail "method 7 file: $name $o"
+    "$TMP/test_lib" --decode "$TMP/cli8.osr" "$TMP/lib8.bin" || fail "library decode v8 $name"
+    cmp "$TMP/lib8.bin" "$f" || fail "library decode of v8: $name $o"
+  done
+done
+[ "$(stat -c %s "$TMP/cli8.osr")" -lt 2000000 ] || fail "no near matches in near.bin"
+
 echo "== backend == the CLI's --for =="
 python3 - "$TMP/far.bin" <<'PY'
 import random, sys

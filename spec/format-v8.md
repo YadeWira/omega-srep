@@ -1,7 +1,9 @@
 # The `.osr` v8 format
 
-**DRAFT, not frozen.** Until this line changes, archives with the magic
-"OSR8" may become unreadable with the next commit. `-m7` writes it.
+**DRAFT, not frozen.** `-m7` writes it since 1.1.0. Until this line changes, a
+later version may change the format and not read the archives with the magic
+"OSR8" that exist today. `tests/fixtures/v8/` has archives of the present
+draft.
 
 v8 is v7 (`format-v7.md`) plus two things:
 

@@ -2354,6 +2354,7 @@ var
 begin
   Orig := 0;
   Patches := 0;
+  LoadHeaderFooter;
   if not FIsV7 then
     raise EOsrepError.Create(2, 'not a v7 or v8 stream');
   SetLength(Buf, OsrepBlockHeaderSize);

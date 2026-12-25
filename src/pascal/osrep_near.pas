@@ -907,6 +907,7 @@ type
     Input: TInputCache;
     Chooser: TChooser;
     ErrorMsg: string;
+    NoMemory: Boolean;
     Go, Done: PRTLEvent;
     Thread: TThreadID;
     procedure Work;
@@ -987,6 +988,7 @@ begin
       InterlockedExchange(Jobs.Failed, 1);
       if Index = 0 then
         raise;
+      NoMemory := E is EOutOfMemory;
       ErrorMsg := E.Message;
       if ErrorMsg = '' then
         ErrorMsg := E.ClassName;
@@ -1105,7 +1107,9 @@ begin
       RTLEventWaitFor(Workers[I].Done);
   end;
   for I := 1 to N - 1 do
-    if Workers[I].ErrorMsg <> '' then
+    if Workers[I].NoMemory then
+      raise EOutOfMemory.Create('-m7: ' + Workers[I].ErrorMsg)
+    else if Workers[I].ErrorMsg <> '' then
       raise EOsrepError.Create(3, '-m7: ' + Workers[I].ErrorMsg);
 end;
 

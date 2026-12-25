@@ -57,11 +57,7 @@ for p in "$ROOT/src/pascal/osrep.lpr" "$ROOT/tests/osrep_m6_test.lpr"; do
   }
 done
 
-echo "== built-in checks =="
-"$NAT/osrep_m6_test" self || fail "native self"
-"$REF/osrep_m6_test" self || fail "reference self"
-
-echo "== built-in checks with overflow, range and stack checks (-Co -Cr -Ct -CR) =="
+echo "== built-in checks: native, reference, and with overflow, range and stack checks (-Co -Cr -Ct -CR) =="
 CHK="$TMP/checked"
 mkdir -p "$CHK/u"
 fpc -Mobjfpc -O1 -Sh -Co -Cr -Ct -CR -Fu"$ROOT/src/pascal" -Fo"$NAT" \
@@ -69,7 +65,11 @@ fpc -Mobjfpc -O1 -Sh -Co -Cr -Ct -CR -Fu"$ROOT/src/pascal" -Fo"$NAT" \
   cat "$TMP/chk.log"
   fail "checked fpc"
 }
-"$CHK/osrep_m6_test" self || fail "checked self"
+pids=()
+for b in "$NAT" "$REF" "$CHK"; do
+  "$b/osrep_m6_test" self & pids+=($!)
+done
+for p in "${pids[@]}"; do wait "$p" || fail "built-in checks"; done
 
 echo "== the API and the CLI write the same streams =="
 n=0
@@ -97,6 +97,34 @@ for f in "$CORPUS"/*; do
   done
 done
 echo "  $n cases"
+
+echo "== -m7: the API and the CLI write the same streams =="
+python3 - "$TMP/w/near.bin" <<'PY'
+import random, sys
+r = random.Random(8); a = r.randbytes(700000); out = bytearray(a)
+for v in range(3):
+    b = bytearray(a)
+    for k in range(2500):
+        p = r.randrange(len(b) - 4); b[p:p + 4] = r.randbytes(4)
+    out += b
+open(sys.argv[1], 'wb').write(out)
+PY
+for f in "$CORPUS"/* "$TMP/w/near.bin"; do
+  name=$(basename "$f")
+  for opts in "128 16 33554432 0 1" "64 1 65536 1 1" "32 1 1048576 0 3"; do
+    # shellcheck disable=SC2086
+    set -- $opts
+    cli=(-m7 "-l$1" "--align=$2" "-b$3b"); [ "$4" = 0 ] && cli+=(-hash-)
+    "$NAT/osrep" "${cli[@]}" "$f" "$TMP/w/7.cli" || fail "cli -m7 $name $opts"
+    for b in "$NAT" "$REF"; do
+      "$b/osrep_m6_test" enc7 "$f" "$TMP/w/7.api" "$@" > /dev/null || fail "api -m7 $name $opts"
+      cmp -s "$TMP/w/7.cli" "$TMP/w/7.api" || fail "-m7: api != cli: $name $opts"
+      "$b/osrep_m6_test" dec "$TMP/w/7.cli" "$TMP/w/7.out" || fail "api decodes -m7: $name"
+      cmp -s "$f" "$TMP/w/7.out" || fail "api decode of -m7: $name $opts"
+    done
+  done
+done
+rm -f "$TMP"/w/7.* "$TMP/w/near.bin"
 
 echo "== OsrepM6ParamsFor == the CLI's --for =="
 for f in "$CORPUS"/*; do

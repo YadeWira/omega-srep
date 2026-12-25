@@ -1,5 +1,5 @@
-{ osrep_m6: OSREP's long-range method (-m6, stream format v7) for programs
-  that embed it, memory to memory.  MIT.
+{ osrep_m6: OSREP's long-range methods (-m6, stream format v7; and -m7, v8,
+  experimental) for programs that embed them, memory to memory.  MIT.
 
   The stream is a standard .osr v7 (spec/format-v7.md): the CLI decodes what
   this unit writes and the other way round.  The encoder reads the input in
@@ -25,7 +25,8 @@ interface
 
 const
   OSREP_M6_OK = 0;
-  OSREP_M6_E_DATA = 1;      { damaged, truncated, or not an .osr v7 stream }
+  OSREP_M6_E_DATA = 1;      { damaged, truncated, or not an .osr v7 or v8
+                              stream }
   OSREP_M6_E_MEM = 2;       { out of memory }
   OSREP_M6_E_ARG = 3;       { a bad parameter or a nil buffer }
   OSREP_M6_E_DST = 4;       { the output buffer is too small (or, to decode,
@@ -113,6 +114,22 @@ function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
 function OsrepM6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
   out DstLen: QWord; const P: TOsrepM6Params): LongInt;
 
+{ -m7: repeats with changes inside, for versions of the same program or
+  file.  EXPERIMENTAL: it writes the stream format v8, a draft
+  (spec/format-v8.md); keep the originals.  The same record, with ShortLen and
+  RepLen 0, and the rest as in OsrepM6Encode, but:
+  - when the differences would make the stream larger than OsrepM7Bound,
+    which no real file is known to do, it writes a v7 stream; progress then
+    starts again;
+  - OsrepM6DecMemOf gives the memory to decode it, not OsrepM6DecMem.
+  Since 1.1.0. }
+procedure OsrepM7ParamsDefault(out P: TOsrepM6Params);   { -l128, 32 MiB }
+function OsrepM7Check(const P: TOsrepM6Params): LongInt;
+function OsrepM7Bound(SrcLen: QWord; const P: TOsrepM6Params): QWord;
+function OsrepM7EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
+function OsrepM7Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
+  out DstLen: QWord; const P: TOsrepM6Params): LongInt;
+
 { the original size a stream decodes to (header and footer checked) }
 function OsrepM6OrigSize(Src: PByte; SrcLen: QWord;
   out OrigLen: QWord): LongInt;
@@ -128,7 +145,7 @@ function OsrepM6LastError: string;
 implementation
 
 uses
-  SysUtils, Classes, osrep_format, osrep_encoder, osrep_decoder;
+  SysUtils, Classes, osrep_format, osrep_encoder, osrep_near, osrep_decoder;
 
 threadvar
   LastErr: string;
@@ -418,8 +435,57 @@ begin
     Result := OSREP_M6_E_INTERNAL;
 end;
 
-function OsrepM6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
-  out DstLen: QWord; const P: TOsrepM6Params): LongInt;
+procedure OsrepM7ParamsDefault(out P: TOsrepM6Params);
+begin
+  OsrepM6ParamsDefault(P);
+  P.MinLen := NearDefaultMinMatch;
+  P.BlockSize := OsrepNearBlockSize;
+end;
+
+function OsrepM7Check(const P: TOsrepM6Params): LongInt;
+begin
+  Result := OsrepM6Check(P);
+  if (P.ShortLen > 0) or (P.RepLen > 0) then
+    Result := OSREP_M6_E_ARG;
+end;
+
+function OsrepM7Bound(SrcLen: QWord; const P: TOsrepM6Params): QWord;
+begin
+  { and the empty extension area, and up to 3 bytes a block to align the
+    literals }
+  Result := OsrepM6Bound(SrcLen, P) + 8 + 3 * BlockCount(SrcLen, P);
+end;
+
+function OsrepM7EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
+var
+  MaxMatch, MaxRegion, BS, T: QWord;
+begin
+  { what -m6 takes, and after its search, added up as if all of it were
+    there at once (an array that grows by doubling counts three times):
+    a repeat: its match (24 bytes), the table of distances (up to 4 slots of
+    16 bytes, and 4 more with threads); a region, one for a repeat and one
+    more for those of 4096 bytes: itself (32), sorting (16), the heap (8), up
+    to two pieces of it (24) and their results (3); the matches kept, twice }
+  MaxMatch := SrcLen div P.MinLen + 1;
+  MaxRegion := MaxMatch + SrcLen div 4096 + 1024;
+  Result := OsrepM6EncMem(SrcLen, P) + MaxMatch * (24 + 64 + 16) +
+    MaxRegion * (3 * 32 + 16 + 3 * 8 + 2 * 3 * 24 + 6) +
+    (MaxMatch + 1024) * (3 * 24 + 24);
+  { each thread: the estimator and its buffers for a chunk of 1 MiB; one a
+    megabyte at most }
+  T := QWord(OsrepLrThreadCount(P.Threads));
+  if T > SrcLen shr 20 + 1 then
+    T := SrcLen shr 20 + 1;
+  Inc(Result, T * (24 shl 20));
+  { the patches of a block: a position and a value, for up to all its bytes }
+  BS := P.BlockSize;
+  if BS > SrcLen then
+    BS := SrcLen;
+  Inc(Result, 6 * BS);
+end;
+
+function EncodeWith(Method: LongInt; Src: PByte; SrcLen: QWord; Dst: PByte;
+  DstCap: QWord; out DstLen: QWord; const P: TOsrepM6Params): LongInt;
 var
   Opt: TEncoderOptions;
   InS: TPtrStream;
@@ -427,7 +493,10 @@ var
 begin
   DstLen := 0;
   LastErr := '';
-  Result := OsrepM6Check(P);
+  if Method = 7 then
+    Result := OsrepM7Check(P)
+  else
+    Result := OsrepM6Check(P);
   if Result <> OSREP_M6_OK then
   begin
     LastErr := OsrepM6ErrorText(Result);
@@ -444,7 +513,7 @@ begin
   try
     try
       Opt := DefaultEncoderOptions;
-      Opt.Method := 6;
+      Opt.Method := Method;
       Opt.MinMatch := P.MinLen;
       Opt.Align := P.Align;
       Opt.LrShort := P.ShortLen;
@@ -470,6 +539,22 @@ begin
     InS.Free;
     OutS.Free;
   end;
+end;
+
+function OsrepM6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
+  out DstLen: QWord; const P: TOsrepM6Params): LongInt;
+begin
+  Result := EncodeWith(6, Src, SrcLen, Dst, DstCap, DstLen, P);
+end;
+
+function OsrepM7Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
+  out DstLen: QWord; const P: TOsrepM6Params): LongInt;
+begin
+  Result := EncodeWith(7, Src, SrcLen, Dst, DstCap, DstLen, P);
+  { patches are chosen for the size after the backend and may take more bytes
+    than what they replace; v7 always fits }
+  if (Result = OSREP_M6_E_DST) and (DstCap >= OsrepM7Bound(SrcLen, P)) then
+    Result := EncodeWith(6, Src, SrcLen, Dst, DstCap, DstLen, P);
 end;
 
 function OpenReader(Src: PByte; SrcLen: QWord; out S: TPtrStream;
@@ -615,7 +700,7 @@ begin
     OSREP_M6_E_MEM: Result := 'out of memory';
     OSREP_M6_E_ARG: Result := 'bad parameter';
     OSREP_M6_E_DST: Result := 'output buffer too small or not the original size';
-    OSREP_M6_E_VERSION: Result := 'not an .osr v7 stream';
+    OSREP_M6_E_VERSION: Result := 'not an .osr v7 or v8 stream';
     OSREP_M6_E_INTERNAL: Result := 'internal error';
     OSREP_M6_E_CANCELLED: Result := 'cancelled';
   else

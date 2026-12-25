@@ -1,15 +1,16 @@
 # The `.osr` v6 format
 
 **Normative.** This describes the v6 container as OSREP writes and reads it
-(checked against 1.0.0). OSREP has two formats of its own:
+(checked against 1.0.0). OSREP has two frozen formats of its own, and a draft:
 
 | format | magic | written by | spec |
 |---|---|---|---|
 | v6 | `OSR6` | `-m0`..`-m5`, `-dup`, and `libosrep`'s `osrep_compress*()` with methods 1 to 5 | this file and `payload.md` |
 | v7 | `OSR7` | `-m6`, the default of the command line | `format-v7.md` |
+| v8 | `OSR8` | `-m7`; **draft** | `format-v8.md` |
 
-Every reader in OSREP reads both, except the embeddable `-m6` unit
-(`osrep_m6.pas`), which reads v7 only. v7 takes the header, the seed, the
+Every reader in OSREP reads all of them, except the embeddable `-m6` unit
+(`osrep_m6.pas`), which reads v7 and v8 only. v7 takes the header, the seed, the
 footer, the CRC and the digests from this file.
 
 **Frozen on 2026-12-24**, as v7 is since 0.0.15. The layout and the meaning of

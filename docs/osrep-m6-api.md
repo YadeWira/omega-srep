@@ -1,13 +1,13 @@
 # API embebible de `-m6` (`osrep_m6.pas`)
 
 **Desde 0.0.16 (2026-11-26).** Para programas que llevan OSREP adentro, como
-PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 1.0.0. Desde esa versión la
+PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 1.1.0. Desde la 1.0.0 la
 interfaz es estable en toda la serie 1.x (README, *Stability*).
 Es `-m6` (formato `.osr` v7, congelado) de memoria a memoria, en una unidad Pascal con los fuentes en C
 que se pueden copiar a otro repo, como `src/orep`. No reemplaza a
 `libosrep` (la librería con ABI de C de `docs/osrep-library.md`): es otra
-puerta al mismo encoder y decoder. Esta unidad solo lee y escribe v7; un
-stream v6 da `OSREP_M6_E_VERSION`.
+puerta al mismo encoder y decoder. Esta unidad escribe v7, y v8 con las
+funciones de `-m7`; lee los dos. Un stream v6 da `OSREP_M6_E_VERSION`.
 
 ## Uso
 
@@ -58,6 +58,30 @@ OsrepM6ParamsFor(P, obXz);
 P.Window := DictSize;      { el diccionario real de lzma, si no es 64 MiB }
 P.ShortLen := 128;         { menos memoria y menos CPU; ahorra menos }
 ```
+
+## `-m7`: repeticiones con cambios (1.1.0, experimental)
+
+```pascal
+OsrepM7ParamsDefault(P);          { -l128, --align=16, bloques de 32 MiB }
+Cap := OsrepM7Bound(SrcLen, P);
+R := OsrepM7Encode(Src, SrcLen, Dst, Cap, Len, P);
+R := OsrepM6DecMemOf(Stream, StreamLen, Mem);       { memoria para descomprimir }
+R := OsrepM6Decode(Stream, StreamLen, Out, Orig);   { la misma de siempre }
+```
+
+- **El formato v8 es un borrador:** una versión posterior podría no leer estos
+  streams. No lo uses para guardar datos sin conservar los originales.
+- Usa el mismo registro, con `ShortLen` y `RepLen` en 0 (si no,
+  `OSREP_M6_E_ARG`). Los bytes son los de `osrep -m7` con los mismos parámetros.
+- El stream puede ser mayor que el de `-m6`; lo que baja es el tamaño después
+  de xz o zstd.
+- Si las diferencias no caben en `OsrepM7Bound`, escribe un stream v7. Solo lo
+  hemos visto con datos hechos a propósito. El progreso vuelve entonces a
+  empezar.
+- `-m7` comprime en 4 pasadas. `OsrepM7EncMem` es la cota de memoria: con
+  104 MB y un hilo, 811 MB de cota y 180 MB medidos.
+- **`OsrepM6DecMem` no vale para v8:** el decoder guarda además las diferencias
+  de un bloque. `OsrepM6DecMemOf` lo calcula del stream, v7 o v8.
 
 ## Progreso y cancelación (0.2.1)
 

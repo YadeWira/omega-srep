@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 1.0.1. The library
+**Normative.** This describes the command line of OSREP 1.1.0. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -14,7 +14,7 @@ of `-i` and the exit codes are.
 ## Invocation
 
 ```
-osrep [-m0..-m6] [options] <input> [<output>]     compress
+osrep [-m0..-m7] [options] <input> [<output>]     compress
 osrep -d [options] <archive> [<output>]           decompress
 osrep --verify [options] <archive>                check without decoding
 osrep -i <archive>                                show the header's data
@@ -83,6 +83,7 @@ osrep --help | -h
 | `-m4` | as `-m3`, with one-byte lazy matching | v6 |
 | `-m5` | as `-m4`, with twice the `-a` depth (at most 256) | v6 |
 | `-m6` | long range: repeats at any distance in the input | v7 |
+| `-m7` | as `-m6`, and repeats with changes inside. **Experimental**, since 1.1.0 | v8, a draft |
 
 **Default: `-m6`.** With `-dup` and no method it is `-m3`.
 
@@ -95,11 +96,18 @@ not write or read SREP's containers.
   same limits.
 - **`-dup`** removes duplicate chunks before the method: with the chunker of
   `-m1` for `-m1` and that of `-m2` for the rest. `-m1` and `-m2` imply it.
-  It does not combine with `-m6` (error 2). `-d` restores the input by
+  It does not combine with `-m6` or `-m7` (error 2). `-d` restores the input by
   itself.
 - **`-m6`** is meant for a backend behind it. For xz, zstd or `zpaq -m5` use
   its defaults or `--for`; for `zpaq -m1`, `--for=zpaq`; without a backend,
   `-l32 --align=1`. `-a` and `-mem` have no effect on it.
+- **`-m7`** is for several versions of a program or of a file, with xz or zstd
+  behind it. It keeps a repeat with changes only when that is estimated to end
+  smaller after the backend, so the `.osr` itself may be larger than that of
+  `-m6`: compare the final sizes. `-l64` finds a little more, for about 25 %
+  more time and up to twice the memory. Without a backend use `-m6`. **The
+  format v8 is a draft** (`format-v8.md`): a later version may not read its
+  archives, and 1.0.x does not. Keep the originals.
 
 ## Encoder options
 
@@ -109,13 +117,13 @@ and `-a` are recognised only when a digit follows the letter.
 
 | option | default | meaning |
 |---|---|---|
-| `-b<N>` | 8 MiB | block size. A bare number is **megabytes**. At least 4 KiB, under 2 GiB |
-| `-l<N>` | 512 with `-m6`, else 4 | minimum match, in bytes. Under 4 means 4; with `-m6`, under 32 means 512 |
-| `-c<N>` | 1 | `-m3`..`-m5`: insert one position in N. `-m6`: index a window every N bytes; 1 means the default, `-l / 2` |
+| `-b<N>` | 8 MiB, 32 MiB with `-m7` | block size. A bare number is **megabytes**. At least 4 KiB, under 2 GiB |
+| `-l<N>` | 512 with `-m6`, 128 with `-m7`, else 4 | minimum match, in bytes. Under 4 means 4; with `-m6` and `-m7`, under 32 means the default |
+| `-c<N>` | 1 | `-m3`..`-m5`: insert one position in N. `-m6`, `-m7`: index a window every N bytes; 1 means the default, `-l / 2` |
 | `-a<N>[/M]` | 16 | hash chain depth, `-m3`..`-m5`. `M` is ignored |
 | `-t<N>` | 0 | threads: 0 is one per CPU up to 8; more than 64 means 64 |
 | `-mem<N>`, `-mem=<N>` | no limit | memory budget, `-m3`..`-m5`. A bare number is megabytes |
-| `--align=<N>` | 16 | `-m6`: match lengths are multiples of N (1 to 4096) |
+| `--align=<N>` | 16 | `-m6`, `-m7`: match lengths are multiples of N (1 to 4096) |
 | `--for=<xz\|zstd\|zpaq>` | off | `-m6` tuned for the program that comes after; see below (since 0.2.0) |
 | `--window=<size>` | 64mb, 128mb | the dictionary of that xz, or of that zstd; a bare number is MB |
 | `--seed=<N>` | 0 | number the digest's seed is made from |
@@ -128,7 +136,8 @@ and `-a` are recognised only when a digit follows the letter.
 
 **Threads.** The archive is the same byte for byte with any `-t`. `-m0` to
 `-m5` encode whole blocks at the same time. `-m6` hashes the input in
-parallel and picks the matches on one thread.
+parallel and picks the matches on one thread; `-m7` also extends and prices
+the repeats in parallel.
 
 **Memory budget.** `-mem` rounds the block size down to a power of two and
 halves it, to 64 KiB at the least, until 8 threads fit in the budget. It then

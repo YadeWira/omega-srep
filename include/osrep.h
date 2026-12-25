@@ -37,8 +37,8 @@ extern "C" {
 #define OSREP_CALL
 #endif
 
-#define OSREP_API_VERSION 3   /* 2: osrep_run(); 3: method 6, align, backend,
-                                 osrep_api_version() */
+#define OSREP_API_VERSION 4   /* 2: osrep_run(); 3: method 6, align, backend,
+                                 osrep_api_version(); 4: method 7 */
 
 enum {
   OSREP_OK = 0,
@@ -69,25 +69,30 @@ enum {
 
 typedef struct osrep_options {
   uint32_t struct_size;   /* sizeof(osrep_options), or 0 */
-  int32_t  method;        /* 0 = default (3), 1..6 = -m1..-m6 */
-  int32_t  format;        /* 0 = the method's own: v7 for method 6, v6 for
-                             the others */
+  int32_t  method;        /* 0 = default (3), 1..7 = -m1..-m7. 7 (API 4) is
+                             EXPERIMENTAL: it writes format v8, a draft that
+                             a later version may not read; keep the
+                             originals */
+  int32_t  format;        /* 0 = the method's own: v7 for method 6, v8 for
+                             method 7, v6 for the others */
   int32_t  dedup;         /* 0 = off, 1 = -dup (CDC + DUPR meta); ignored
                              when decoding (the flag in the archive decides) */
   int32_t  threads;       /* 0 = auto, 1 = one; the stream is the same
                              with any number */
   uint64_t seed;          /* 0 = the CLI's deterministic default;
                              otherwise SeedFromNumber(seed) */
-  uint64_t block_size;    /* 0 = 8 MiB */
+  uint64_t block_size;    /* 0 = 8 MiB, or 32 MiB with method 7: set it to 0
+                             there, osrep_options_default() gives 8 MiB */
   uint64_t max_output;    /* decompress: 0 = no extra cap; checked before
                              the output is allocated and while a -dup
                              archive is restored */
   int32_t  min_match;     /* 0 = 4. Method 6: 32 or more; less, and so the
-                             default 4 too, means 512 */
+                             default 4 too, means 512. Method 7: the same,
+                             128 */
   int32_t  chain_depth;   /* 0 = 16 */
   int32_t  stride;        /* 0 = 1 */
   int32_t  digest;        /* -1 = default (VHASH-128), 0 = none (-hash-) */
-  int32_t  align;         /* method 6 (--align): 0 = 16, up to 4096; 1 in
+  int32_t  align;         /* methods 6 and 7 (--align): 0 = 16, up to 4096; 1 in
                              front of zpaq -m1. API 3; it was reserved[0] */
   int32_t  backend;       /* method 6 (--for): OSREP_BACKEND_*, the program
                              that compresses the archive afterwards */
@@ -98,7 +103,7 @@ typedef struct osrep_options {
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 
-/* "OSREP 1.0.1" */
+/* "OSREP 1.1.0" */
 const char *OSREP_CALL osrep_version(void);
 
 /* The OSREP_API_VERSION the library was built with (since API 3). */

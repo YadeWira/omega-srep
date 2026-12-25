@@ -14,7 +14,7 @@ uses
   SysUtils, Classes, osrep_format, osrep_encoder, osrep_decoder, osrep_dedup;
 
 const
-  OsrepApiVersion = 3;
+  OsrepApiVersion = 4;
 
   { osrep.h error codes }
   OsrepOk = 0;
@@ -38,18 +38,18 @@ type
   end;
 
   TOsrepOptions = record
-    Method: LongInt;        { 0 = 3; 1..6 }
-    Format: LongInt;        { 0 = the method's; 6, or 7 with method 6 }
+    Method: LongInt;        { 0 = 3; 1..7 }
+    Format: LongInt;        { 0 = the method's; 6, 7 with method 6, 8 with 7 }
     Dedup: LongInt;         { 0 = off, 1 = -dup }
     Threads: LongInt;       { 0 = one per CPU, up to 8 }
     Seed: QWord;            { 0 = the CLI's default deterministic seed }
-    BlockSize: QWord;       { 0 = 8 MiB }
+    BlockSize: QWord;       { 0 = 8 MiB; method 7: 32 MiB }
     MaxOutput: QWord;       { 0 = no extra cap when decompressing }
-    MinMatch: LongWord;     { 0 = 4; method 6: under 32 = 512 }
+    MinMatch: LongWord;     { 0 = 4; under 32: method 6 = 512, 7 = 128 }
     ChainDepth: LongWord;   { 0 = 16 }
     Stride: LongWord;       { 0 = 1 }
     Digest: LongInt;        { -1 = default, 0 = none, 1 = VHASH-128 }
-    Align: LongWord;        { method 6: 0 = 16 }
+    Align: LongWord;        { methods 6 and 7: 0 = 16 }
     { method 6 for a backend (--for): 0 = none, 1 = xz, 2 = zstd, 3 = zpaq.
       MinMatch under 32 and Align 0 are then the backend's own }
     Backend: LongInt;
@@ -106,13 +106,15 @@ end;
 
 procedure OsrepCheckOptions(const Opt: TOsrepOptions; Encoding: Boolean);
 begin
-  if (Opt.Method < 0) or (Opt.Method > 6) then
+  if (Opt.Method < 0) or (Opt.Method > 7) then
     raise EOsrepApiError.Create(OsrepEUnsupported,
-      Format('method %d is not implemented (only -m1..-m6)', [Opt.Method]));
+      Format('method %d is not implemented (only -m1..-m7)', [Opt.Method]));
   if (Opt.Format <> 0) and (Opt.Format <> OsrepVersion) and
-     not ((Opt.Format = OsrepVersionV7) and (Opt.Method = 6)) then
+     not ((Opt.Format = OsrepVersionV7) and (Opt.Method = 6)) and
+     not ((Opt.Format = OsrepVersionV8) and (Opt.Method = 7)) then
     raise EOsrepApiError.Create(OsrepEUnsupported,
-      Format('format %d is not implemented (6, or 7 with method 6)', [Opt.Format]));
+      Format('format %d is not implemented (6, 7 with method 6, or 8 with ' +
+        'method 7)', [Opt.Format]));
   if (Opt.Dedup < -1) or (Opt.Dedup > 1) then
     raise EOsrepApiError.Create(OsrepEArg,
       Format('invalid dedup value %d', [Opt.Dedup]));
@@ -122,9 +124,9 @@ begin
   if (Opt.Digest < -1) or (Opt.Digest > 1) then
     raise EOsrepApiError.Create(OsrepEArg,
       Format('invalid digest value %d', [Opt.Digest]));
-  if Encoding and (Opt.Method = 6) and (Opt.Dedup = 1) then
+  if Encoding and (Opt.Method in [6, 7]) and (Opt.Dedup = 1) then
     raise EOsrepApiError.Create(OsrepEArg,
-      'method 6 does not combine with dedup');
+      Format('method %d does not combine with dedup', [Opt.Method]));
   if (Opt.Backend < 0) or (Opt.Backend > 3) then
     raise EOsrepApiError.Create(OsrepEUnsupported,
       Format('backend %d is not implemented (0 to 3)', [Opt.Backend]));
@@ -157,7 +159,9 @@ begin
   if Opt.Method <> 0 then
     Result.Method := Opt.Method;
   if Opt.BlockSize <> 0 then
-    Result.BlockSize := Opt.BlockSize;
+    Result.BlockSize := Opt.BlockSize
+  else if Opt.Method = 7 then
+    Result.BlockSize := OsrepNearBlockSize;
   if Opt.MinMatch <> 0 then
     if Opt.MinMatch < 4 then
       Result.MinMatch := 4

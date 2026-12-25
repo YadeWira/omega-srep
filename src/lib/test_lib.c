@@ -131,9 +131,22 @@ static void error_paths(void) {
   check(osrep_last_error()[0] != '\0', "last_error explains the failure", "");
 
   osrep_options_default(&o);
-  o.method = 7;
+  o.method = 8;
   rc = osrep_compress("x", 1, &out, &outn, &o);
-  check(rc == OSREP_E_UNSUPPORTED, "method 7 is E_UNSUPPORTED", "");
+  check(rc == OSREP_E_UNSUPPORTED, "method 8 is E_UNSUPPORTED", "");
+  o.method = 7;
+  o.format = 7;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_UNSUPPORTED, "method 7 has no format 7", "");
+  o.format = 8;
+  o.dedup = 1;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_ARG, "method 7 with dedup is E_ARG", "");
+  o.dedup = 0;
+  o.backend = OSREP_BACKEND_XZ;
+  rc = osrep_compress("x", 1, &out, &outn, &o);
+  check(rc == OSREP_E_ARG, "method 7 with a backend is E_ARG", "");
+  osrep_options_default(&o);
   o.method = 3;
   o.format = 7;
   rc = osrep_compress("x", 1, &out, &outn, &o);
@@ -499,8 +512,9 @@ int main(int argc, char **argv) {
     return 0;
   }
   /* --emit-m6 min_match align threads in out [backend window_mb]: method 6,
-     the rest default */
-  if ((argc == 7 || argc == 9) && strcmp(argv[1], "--emit-m6") == 0) {
+     the rest default; --emit-m7: method 7 */
+  if ((argc == 7 || argc == 9) && (strcmp(argv[1], "--emit-m6") == 0 ||
+                                   strcmp(argv[1], "--emit-m7") == 0)) {
     size_t n = 0, zn = 0;
     unsigned char *d = read_file(argv[5], &n);
     osrep_options o;
@@ -508,7 +522,8 @@ int main(int argc, char **argv) {
     int rc;
     if (!d) { fprintf(stderr, "test_lib: cannot read %s\n", argv[5]); return 1; }
     osrep_options_default(&o);
-    o.method = 6;
+    o.method = argv[1][8] - '0';
+    if (o.method == 7) o.block_size = 0;
     if (atoi(argv[2])) o.min_match = atoi(argv[2]);
     o.align = atoi(argv[3]);
     o.threads = atoi(argv[4]);
@@ -518,7 +533,7 @@ int main(int argc, char **argv) {
     }
     rc = osrep_compress(d, n, &z, &zn, &o);
     if (rc != OSREP_OK || !write_file(argv[6], z, zn)) {
-      fprintf(stderr, "test_lib: method 6: %s\n", osrep_last_error());
+      fprintf(stderr, "test_lib: --emit: %s\n", osrep_last_error());
       return 1;
     }
     osrep_free(z);

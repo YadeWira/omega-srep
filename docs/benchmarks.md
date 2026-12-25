@@ -57,6 +57,40 @@ importa, porque estos programas van delante de un compresor.
 - **Descomprimir:** SREP y `-m6` están cerca.
 - Estos tiempos no se comparan con los de abajo, que son con turbo.
 
+## `-m7`: repeticiones con cambios (2026-12-24, borrador v8)
+
+30 conjuntos, 4,7 GB, un proceso de cuatro hilos por medida, con el servidor
+cargado: los tiempos son aproximados. Tamaño final frente a `-m6`:
+
+| datos | MB | xz -9 | zstd -19 --long=27 | xz, `-l64` |
+|---|---|---|---|---|
+| firmware de Raspberry Pi, 6 versiones | 134 | −41,81 % | −42,23 % | −42,71 % |
+| WebKit, 2 versiones | 192 | −36,72 % | −23,21 % | −38,12 % |
+| Chrome, 2 versiones | 373 | −23,56 % | −23,78 % | −27,93 % |
+| Node, 2 versiones | 249 | −20,24 % | −10,92 % | −21,03 % |
+| numpy, 4 versiones | 230 | −12,20 % | −13,31 % | −12,69 % |
+| gh, 3 versiones | 150 | −11,82 % | −14,84 % | −13,15 % |
+| uv para Windows, 3 versiones | 103 | −10,96 % | −15,34 % | −12,34 % |
+| zpaq-std, 7 versiones | 117 | −10,91 % | −10,96 % | −12,40 % |
+| .NET, 2 versiones | 156 | −2,12 % | −4,52 % | −2,96 % |
+| silesia | 211 | −0,07 % | −0,15 % | −0,18 % |
+| SQLite, dos estados | 80 | +0,03 % | −1,89 % | −0,03 % |
+| archivos de juegos | 201 | +0,10 % | +0,06 % | +0,09 % |
+| imágenes | 78 | +0,10 % | +0,08 % | +0,11 % |
+| texto variado | 106 | +0,12 % | −0,10 % | +0,09 % |
+
+| los 30 juntos | `-m6` | `-m7` | `-m7 -l64` |
+|---|---|---|---|
+| con xz -9, MB | 1374 | 1313 | 1306 |
+| con zstd, MB | 1449 | 1391 | 1384 |
+| comprimir, s | 39 | 78 | 97 |
+| descomprimir, s | 14 | 16 | 16 |
+| memoria máxima al comprimir, MB | 106 | 307 | 579 |
+| memoria máxima al descomprimir, MB | 125 | 179 | 192 |
+
+El peor de los 30 es el texto variado con xz. El archivo `.osr` de `-m7` puede ser mayor
+que el de `-m6`: deja como literales lo que xz o zstd ya comprimen bien.
+
 ## `--for`: ajustes según el compresor de atrás (2026-12-24)
 
 Tamaño final, con la ida y vuelta comprobada. `xz -9 -T1`,

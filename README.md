@@ -18,7 +18,7 @@ archiver. The final compression is a separate stage: a backend such as xz,
 zstd or `zpaq-std`. The code is Free Pascal, with C for the hot loops, and
 its license is MIT.
 
-**Status: 1.0.1 (2026-12-25), stable since 1.0.0.** [Stability](#stability)
+**Status: 1.1.0 (2026-12-25), stable since 1.0.0.** [Stability](#stability)
 says what will not change in 1.x. Read [Known limits](#known-limits) before you
 use it on data you cannot replace.
 
@@ -36,12 +36,19 @@ tar c dir | osrep - - | xz > dir.tar.osr.xz
     backend such as xz, zstd or `zpaq -m5`. Use `--for=zpaq` in front of
     `zpaq -m1` (`-l64 --align=1` up to 0.1.3), `--for=xz` or `--for=zstd` for
     several versions of large programs, and `-l32 --align=1` without a backend.
+  - `-m7`, **experimental** (since 1.1.0): as `-m6`, and it also finds repeats
+    with changes inside, such as several versions of a program. With xz -9
+    behind, two versions of Chrome end 24 % smaller than with `-m6`, and files
+    of other kinds about the same. It takes about twice the time and up to
+    three times the memory to compress.
   - `-m3`, `-m4`, `-m5`: LZ77 inside each block (greedy, lazy, deeper).
   - `-m1`, `-m2`, `-dup`: remove duplicate chunks, cut by content.
   - `-m0`: store.
 - **Formats:** two of its own. `-m6` writes **v7** (`OSR7`, frozen since
   0.0.15); the other methods write **v6** (`OSR6`, frozen since 2026-12-24).
-  `osrep` and `libosrep` read both. OSREP does not read or write SREP's formats.
+  `osrep` and `libosrep` read both. `-m7` writes **v8** (`OSR8`), which is a
+  **draft**: a later version may not read the archives of this one. Keep the
+  originals. OSREP does not read or write SREP's formats.
 - **Integrity:** a CRC-32C in every part of the archive and a VHASH-128
   digest per block, checked when decoding.
 - **Deterministic:** the same input and options give the same archive, on
@@ -63,13 +70,14 @@ each with its date. What changed in each version is in
 | Linux x86 | cross-built, run natively |
 | Linux ARM64 | cross-built, run under qemu |
 | Windows x64 and x86 | cross-built, run on Windows 10, 7 SP1 and (x86) XP SP3, and under Wine |
-| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 1.0.1 has no macOS binary |
+| macOS ARM64 | **theoretical support: not tested.** The code is meant to build there; 1.1.0 has no macOS binary |
 
 ### Stability
 
 For every 1.x release:
 
-- **Archives:** v6 and v7 are always read. Both formats are frozen.
+- **Archives:** v6 and v7 are always read. Both formats are frozen. v8 and
+  `-m7` are experimental and outside this promise until v8 is frozen.
 - **Command line:** the options and exit codes in `spec/cli.md` keep their
   meaning. New ones may be added.
 - **C library:** the functions of `include/osrep.h`, their error codes and the
@@ -134,7 +142,8 @@ the same code as the command line:
 
 - `osrep_compress()` and `osrep_decompress()` in memory, and the same with
   files (`osrep_compress_file()`, `osrep_decompress_file()`). They write v6
-  (methods 1 to 5, default `-m3`) or v7 (method 6, since 0.2.0) and read both. For the same options
+  (methods 1 to 5, default `-m3`), v7 (method 6, since 0.2.0) or v8
+  (method 7, experimental, since 1.1.0) and read the three. For the same options
   the archive is byte for byte the command line's.
 - `osrep_run(argc, argv, in, out, err)`: the whole command line as a
   function, `-m6` included.
@@ -160,7 +169,7 @@ OSREP is the preprocessor; LZMA2 (or zstd on 7-Zip-zstd) is the final coder.
 The method ID `03 7F 03` is the experimental slot until 7-Zip assigns one.
 
 A Free Pascal program can link OSREP in without the library:
-`src/pascal/osrep_m6.pas` is `-m6` from memory to memory
+`src/pascal/osrep_m6.pas` is `-m6` (and `-m7`) from memory to memory
 (`docs/osrep-m6-api.md`), and `src/pascal/osrep_cli.pas` is the command line
 (`OsrepRunArgs`). `scripts/build_osrep_unit.sh` packages both.
 
@@ -189,7 +198,7 @@ OSREP reads the v6 archives written by Omega SREP 3.0.0
 
 ```
 spec/        cli.md, format-v6.md, payload.md, format-v7.md, orep-format.md
-             (normative)
+             (normative); format-v8.md (draft)
 include/     osrep.h, the C interface of libosrep
 src/pascal/  formats, encoder, decoder, command line, embeddable -m6 unit
 src/c/       match finders, chunkers, CRC-32C, VHASH, OREP's core

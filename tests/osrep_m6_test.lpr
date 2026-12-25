@@ -1,6 +1,8 @@
 { Tests of src/pascal/osrep_m6.pas (the embeddable -m6 / v7 API).
 
     osrep_m6_test enc <in> <out> <minlen> <align> <block> <digest 0/1> [threads]
+    osrep_m6_test enc7 ...        the same with OsrepM7Encode; prints
+                                  OsrepM7EncMem
     osrep_m6_test dec <in.osr> <out>
     osrep_m6_test self            built-in checks (exit 1 on a failure)
     osrep_m6_test reject <file>   the file must decode with an error
@@ -18,6 +20,7 @@ uses
 var
   Fails: Integer = 0;
   Checks: Int64 = 0;
+  Near: Boolean = False;   { Encode uses the calls of -m7 }
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -65,14 +68,25 @@ begin
     Result := @B[0];
 end;
 
+function Bound(Len: QWord; const P: TOsrepM6Params): QWord;
+begin
+  if Near then
+    Result := OsrepM7Bound(Len, P)
+  else
+    Result := OsrepM6Bound(Len, P);
+end;
+
 function Encode(const Src: TBytes; const P: TOsrepM6Params;
   out R: LongInt): TBytes;
 var
   Cap, Len: QWord;
 begin
-  Cap := OsrepM6Bound(Length(Src), P);
+  Cap := Bound(Length(Src), P);
   SetLength(Result, Cap);
-  R := OsrepM6Encode(BytesPtr(Src), Length(Src), @Result[0], Cap, Len, P);
+  if Near then
+    R := OsrepM7Encode(BytesPtr(Src), Length(Src), @Result[0], Cap, Len, P)
+  else
+    R := OsrepM6Encode(BytesPtr(Src), Length(Src), @Result[0], Cap, Len, P);
   if R = OSREP_M6_OK then
     SetLength(Result, Len)
   else
@@ -119,6 +133,17 @@ begin
   SetLength(Result, Size);
   case Kind of
     0: ;
+    4: begin   { copies of a random piece with changes }
+         K := Size div 4 + 1;
+         for I := 0 to Size - 1 do
+         begin
+           X := X * 1103515245 + 12345;
+           if (I < K) or ((X shr 16) mod 2000 = 0) then
+             Result[I] := Byte(X shr 16)
+           else
+             Result[I] := Result[I - K];
+         end;
+       end;
     1: for I := 0 to Size - 1 do
          Result[I] := Byte(I div 1000);
     2: for I := 0 to Size - 1 do
@@ -367,12 +392,42 @@ begin
   Check((R = OSREP_M6_OK) and (L.Calls = N), 'OsrepClearHooks');
 end;
 
+{ differences that cost more bytes than the literals: one byte in four is
+  another, by the same amount, which the estimate finds cheap }
+procedure Fallback;
+var
+  P: TOsrepM6Params;
+  Src, S, D: TBytes;
+  I, N: Integer;
+  R: LongInt;
+begin
+  Near := True;
+  OsrepM7ParamsDefault(P);
+  P.Align := 1;
+  Src := MakeInput(2, 6000000, 9);
+  N := Length(Src) div 2;
+  for I := 0 to N - 1 do
+    if (I mod 4 = 0) and (I mod 1000000 > 3000) then
+      Src[N + I] := Src[I] xor 1
+    else
+      Src[N + I] := Src[I];
+  S := Encode(Src, P, R);
+  Check(R = OSREP_M6_OK, 'm7 fallback: encode');
+  if R <> OSREP_M6_OK then
+    Exit;
+  WriteLn('  fallback input: ', Length(S), ' of ', Length(Src), ' bytes, v',
+    Chr(S[3]));
+  Check(Length(S) <= Length(Src), 'm7 fallback: size');
+  D := Decode(S, R);
+  Check((R = OSREP_M6_OK) and Same(D, Src), 'm7 fallback: round trip');
+end;
+
 procedure SelfTest;
 var
   P, Q: TOsrepM6Params;
   Src, S, D, T: TBytes;
   R: LongInt;
-  Kind, Size, PI, I, J, Step: Integer;
+  Kind, Size, PI, I, J, Step, Kinds: Integer;
   Len, Orig: QWord;
   Ws: array[0..3] of TWorker;
   Budgets: array[0..5] of LongInt = (0, 2, 3, 8, 64, 1000);
@@ -408,9 +463,21 @@ begin
   Q := P; Q.RepLen := 15;
   Check(OsrepM6Check(Q) = OSREP_M6_E_ARG, 'RepLen 15 rejected');
 
-  for PI := 0 to 6 do
+  OsrepM7ParamsDefault(P);
+  Check((OsrepM7Check(P) = OSREP_M6_OK) and (P.MinLen = 128) and
+    (P.BlockSize = 32 shl 20), 'm7 defaults');
+  Q := P; Q.RepLen := 16;
+  Check(OsrepM7Check(Q) = OSREP_M6_E_ARG, 'm7: RepLen rejected');
+  Q := P; Q.ShortLen := 32;
+  Check(OsrepM7Encode(@S[0], 100, @S[0], 100, Len, Q) = OSREP_M6_E_ARG,
+    'm7: ShortLen rejected');
+
+  for PI := 0 to 9 do
   begin
     OsrepM6ParamsDefault(P);
+    Near := PI >= 7;
+    if Near then
+      OsrepM7ParamsDefault(P);
     case PI of
       1: begin P.MinLen := 64; P.Align := 1; end;
       2: begin P.MinLen := 32; P.Align := 1; P.BlockSize := 65536; end;
@@ -419,8 +486,14 @@ begin
            P.Threads := 8; end;
       5: begin OsrepM6ParamsFor(P, obXz); P.Window := 65536; end;
       6: OsrepM6ParamsFor(P, obZpaq);
+      8: begin P.MinLen := 32; P.Align := 1; P.BlockSize := 65536;
+           P.Digest := True; end;
+      9: begin P.MinLen := 64; P.Threads := 4; P.BlockSize := 1 shl 20; end;
     end;
-    for Kind := 0 to 3 do
+    Kinds := 3;
+    if Near then
+      Kinds := 4;
+    for Kind := 0 to Kinds do
       for I := 0 to High(Sizes) do
       begin
         Size := Sizes[I];
@@ -432,7 +505,15 @@ begin
           [PI, Kind, Size, R, OsrepM6LastError]));
         if R <> OSREP_M6_OK then
           Continue;
-        Check(QWord(Length(S)) <= OsrepM6Bound(Size, P), 'bound');
+        Check(QWord(Length(S)) <= Bound(Size, P), 'bound');
+        Check((S[3] = Ord('8')) = Near, 'format');
+        if Near then
+        begin
+          Check((OsrepM6DecMemOf(@S[0], Length(S), Len) = OSREP_M6_OK) and
+            (Len >= OsrepM6DecMem(False)), 'DecMemOf');
+          if (Kind = 4) and (Size > 200000) then
+            Check(Length(S) < Size div 2, 'near matches are used');
+        end;
         Check(OsrepM6OrigSize(@S[0], Length(S), Orig) = OSREP_M6_OK, 'origsize');
         Check(Orig = QWord(Size), 'origsize value');
         D := Decode(S, R);
@@ -445,8 +526,12 @@ begin
         { a buffer one byte short of what is written }
         SetLength(T, Length(S) - 1);
         if Length(T) > 0 then
-          Check(OsrepM6Encode(BytesPtr(Src), Size, @T[0], Length(T), Len, P) =
-            OSREP_M6_E_DST, 'short output buffer');
+          if Near then
+            Check(OsrepM7Encode(BytesPtr(Src), Size, @T[0], Length(T), Len, P) =
+              OSREP_M6_E_DST, 'm7: short output buffer')
+          else
+            Check(OsrepM6Encode(BytesPtr(Src), Size, @T[0], Length(T), Len, P) =
+              OSREP_M6_E_DST, 'short output buffer');
         { decode into a buffer of the wrong size }
         SetLength(T, Size + 1);
         Check(OsrepM6Decode(@S[0], Length(S), @T[0], Size + 1) = OSREP_M6_E_DST,
@@ -476,6 +561,9 @@ begin
         Check(R <> OSREP_M6_OK, 'trailing byte accepted');
       end;
   end;
+
+  Fallback;
+  Near := False;
 
   { a v6-like header is reported as a version error }
   SetLength(T, 64);
@@ -561,8 +649,10 @@ begin
     SaveFile(ParamStr(3), BytesPtr(S), Length(S));
     WriteLn(OsrepM6EncMem(Length(Src), P));
   end
-  else if (ParamCount in [7, 8]) and (ParamStr(1) = 'enc') then
+  else if (ParamCount in [7, 8]) and ((ParamStr(1) = 'enc') or
+    (ParamStr(1) = 'enc7')) then
   begin
+    Near := ParamStr(1) = 'enc7';
     OsrepM6ParamsDefault(P);
     P.MinLen := StrToInt(ParamStr(4));
     P.Align := StrToInt(ParamStr(5));
@@ -578,6 +668,8 @@ begin
       Halt(1);
     end;
     SaveFile(ParamStr(3), BytesPtr(S), Length(S));
+    if Near then
+      WriteLn(OsrepM7EncMem(Length(Src), P));
   end
   else if (ParamCount = 3) and (ParamStr(1) = 'dec') then
   begin

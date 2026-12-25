@@ -51,7 +51,9 @@ fecha y versión en `docs/scoreboard.md`.
 
 ## Para una 1.x
 
-- El formato v8 (`docs/format-v8-draft.md`).
+- Congelar el formato v8 (`spec/format-v8.md`), cuando lo prueben ytool y loly.
+  Wira aprobó el diseño el 2026-12-25, con `-l128` como valor por defecto de
+  `-m7`. La 1.1.0 lo lleva como experimental.
 - `-m6` más rápido y con menos memoria: SREP sigue siendo más rápido
   (`docs/benchmarks.md`).
 - Comentarios de loly y PArc sobre la API; ytool probó la 0.2.1 sin fallos.

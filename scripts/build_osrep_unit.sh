@@ -68,7 +68,7 @@ for u in $UNITS; do
 done
 
 cat > "$D/VERSION" <<EOF
-OSREP $VER, embeddable -m6 API (osrep_m6.pas) and command line (osrep_cli.pas), stream format .osr v7 (frozen)
+OSREP $VER, embeddable -m6 API (osrep_m6.pas) and command line (osrep_cli.pas), stream formats .osr v7 (frozen) and v8 (-m7, a draft)
 EOF
 cat > "$D/README.md" <<'EOF'
 # OSREP embeddable -m6 API
