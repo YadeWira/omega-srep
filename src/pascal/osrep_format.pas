@@ -239,6 +239,12 @@ procedure OsrepCheckCancel;
   little of it, and Free Pascal ends the process when there is none.  This
   leaves it in the heap of the thread. }
 procedure OsrepThreadBegin;
+{ For the program and the library, around the work of a call: a block of
+  memory that is given back when an allocation fails, so that the exception
+  finds room.  It needs OsrepReserveInstall, once, which takes ErrorProc. }
+procedure OsrepReserveInstall;
+procedure OsrepReserveBegin;
+procedure OsrepReserveEnd;
 { Is there memory for one more thread?  A thread that finds none when it
   starts or ends takes the whole process with it. }
 function OsrepRoomForThread: Boolean;
@@ -264,6 +270,7 @@ threadvar
   HookProgress: TOsrepProgressHook;
   HookCancel: TOsrepCancelHook;
   HookUser: Pointer;
+  Reserve: Pointer;
 
 procedure OsrepSetHooks(Progress: TOsrepProgressHook; Cancel: TOsrepCancelHook;
   User: Pointer);
@@ -297,6 +304,47 @@ begin
     raise EOsrepError.Create(3, StringOfChar(' ', 200));
   except
   end;
+end;
+
+var
+  OldErrorProc: TErrorProc = nil;
+
+procedure ReserveErrorProc(ErrNo: LongInt; Address: CodePointer;
+  Frame: Pointer);
+begin
+  if ErrNo = 203 then
+    OsrepReserveEnd;
+  if Assigned(OldErrorProc) then
+    OldErrorProc(ErrNo, Address, Frame);
+end;
+
+procedure OsrepReserveInstall;
+begin
+  if ErrorProc = @ReserveErrorProc then
+    Exit;
+  OldErrorProc := ErrorProc;
+  ErrorProc := @ReserveErrorProc;
+end;
+
+procedure OsrepReserveBegin;
+begin
+  OsrepThreadBegin;
+  if (ErrorProc = @ReserveErrorProc) and (Reserve = nil) then
+    try
+      Reserve := GetMem(128 * 1024);
+    except
+      Reserve := nil;
+    end;
+end;
+
+procedure OsrepReserveEnd;
+var
+  P: Pointer;
+begin
+  P := Reserve;
+  Reserve := nil;
+  if P <> nil then
+    FreeMem(P);
 end;
 
 { A pipe gives -1 without an exception; any exception of a caller's stream

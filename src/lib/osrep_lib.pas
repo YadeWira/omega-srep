@@ -232,6 +232,7 @@ begin
   end;
   output^ := nil;
   outSize^ := 0;
+  OsrepReserveBegin;
   try
     if (input = nil) and (inSize > 0) then
       raise EOsrepApiError.Create(OsrepEArg, 'input is nil');
@@ -258,6 +259,7 @@ begin
       Result := MapException(E);
     end;
   end;
+  OsrepReserveEnd;
 end;
 
 function osrep_decompress(input: Pointer; inSize: SizeUInt;
@@ -275,6 +277,7 @@ begin
   end;
   output^ := nil;
   outSize^ := 0;
+  OsrepReserveBegin;
   try
     if (input = nil) and (inSize > 0) then
       raise EOsrepApiError.Create(OsrepEArg, 'input is nil');
@@ -301,6 +304,7 @@ begin
       Result := MapException(E);
     end;
   end;
+  OsrepReserveEnd;
 end;
 
 function osrep_compress_file(inPath, outPath: PChar;
@@ -313,6 +317,7 @@ begin
     SetLastError('osrep_compress_file: in_path and out_path are required');
     Exit(OsrepEArg);
   end;
+  OsrepReserveBegin;
   try
     O := OptionsFromC(opt);
     OsrepCompressFile(string(inPath), string(outPath), O);
@@ -325,6 +330,7 @@ begin
       Result := MapException(E);
     end;
   end;
+  OsrepReserveEnd;
 end;
 
 function osrep_decompress_file(inPath, outPath: PChar;
@@ -337,6 +343,7 @@ begin
     SetLastError('osrep_decompress_file: in_path and out_path are required');
     Exit(OsrepEArg);
   end;
+  OsrepReserveBegin;
   try
     O := OptionsFromC(opt);
     OsrepDecompressFile(string(inPath), string(outPath), O);
@@ -349,6 +356,7 @@ begin
       Result := MapException(E);
     end;
   end;
+  OsrepReserveEnd;
 end;
 
 procedure osrep_free(p: Pointer); cdecl;
@@ -404,6 +412,7 @@ var
 
 begin
   IsMultiThread := True;
+  OsrepReserveInstall;
   {$ifdef windows}
   { paths are UTF-8 on every platform (osrep.h); the code pages are this
     library's own RTL's, not the host's }

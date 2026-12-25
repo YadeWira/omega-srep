@@ -127,6 +127,8 @@ for m in -m0 -m1 -m3 -m6 -m7; do
   cmp "$TMP/bad.osr" "$TMP/ff.out" || fail "pipes, $m"
 done
 rm -f "$TMP/ff.osr" "$TMP/ff.out"
+rc=0; timeout 20 "$OSREP" -delete "$TMP/bad.osr" "$TMP/ff" --recompress >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] && [ -f "$TMP/bad.osr" ] || fail "-delete with a pipe as the output: exit $rc"
 
 echo "== --temp errors =="
 set +e

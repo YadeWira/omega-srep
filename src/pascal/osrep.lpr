@@ -17,7 +17,7 @@ program osrep;
 uses
   {$ifdef unix}cthreads, BaseUnix,{$endif}
   {$ifdef windows}Windows,{$endif}
-  SysUtils, osrep_cli;
+  SysUtils, osrep_format, osrep_cli;
 
 var
   { the output being written, for the handlers: a fixed buffer, nothing to
@@ -115,6 +115,7 @@ begin
   DefaultFileSystemCodePage := CP_UTF8;
   {$endif}
   SetupProcess;
+  OsrepReserveInstall;
   OsrepOutputHook := @TrackOutput;
   SetLength(Args, ParamCount);
   for I := 1 to ParamCount do

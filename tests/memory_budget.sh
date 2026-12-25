@@ -82,4 +82,10 @@ rc=$?
 set -e
 [ "$rc" -eq 2 ] || fail "-mem1 rc=$rc (expected 2)"
 
+echo "== -M holds while the window of a v6 archive shrinks and grows =="
+W="$(dirname "$0")/fixtures/v6_window.osr"   # 4 blocks of 8 MiB, matches from block to block
+kb="$(/usr/bin/time -f %M "$BIN" -d -M9 "$W" "$TMP/w.out" 2>&1 >/dev/null)" || fail "-M9: $kb"
+[ "$(wc -c < "$TMP/w.out")" -eq 33554432 ] || fail "-M9 size"
+[ "$kb" -lt 14000 ] || fail "-M9 took $kb kB"
+
 echo "-mem: block sizing, determinism and round-trip OK"

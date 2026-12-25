@@ -889,6 +889,10 @@ begin
   if (PosArgs[0] <> '-') and (OutName <> '-') and
      SameExistingFile(PosArgs[0], OutName) then
     CmdError('the output is the input file itself: ' + OutName);
+  if DeleteInput and FileExists(OutName) and
+     not OsrepIsRegularFile(OutName) then
+    CmdError('-delete reads the archive again to check it: the output ' +
+      'cannot be a pipe or a device');
   if PosArgs[0] <> '-' then
   begin
     RefuseDirectory(PosArgs[0]);
@@ -1306,6 +1310,7 @@ var
   Cli: TOsrepCli;
 begin
   Result := 3;
+  OsrepReserveBegin;
   try
     Cli := TOsrepCli.Create;
     try
@@ -1319,6 +1324,7 @@ begin
   except
     Result := 3;
   end;
+  OsrepReserveEnd;
   if CloseHandles then
   begin
     CloseGiven(InH);

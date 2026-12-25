@@ -2192,6 +2192,19 @@ var
         QWord(Length(Pending.Items) + Length(Active)) * SizeOf(TMatch) + More);
   end;
 
+  { Shrinks into a new array: SetLength would do it in place, and the free
+    part next to it stays taken when the window grows again }
+  procedure ShrinkWin(NewLen: SizeInt);
+  var
+    T: TBytes;
+  begin
+    T := nil;
+    SetLength(T, NewLen);
+    if WinLen > 0 then
+      Move(Win[0], T[0], SizeInt(WinLen));
+    Win := T;
+  end;
+
   procedure CompactWindow;
   var
     MinSrc, Cand: QWord;
@@ -2411,7 +2424,7 @@ begin
         if QWord(Length(Win)) > WinLen then
         begin
           Grow(WinLen);
-          SetLength(Win, MemLen(WinLen));
+          ShrinkWin(MemLen(WinLen));
         end;
       end;
 

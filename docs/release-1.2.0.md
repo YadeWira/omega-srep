@@ -15,9 +15,10 @@ public Pascal API. v6 and v7 archives are byte for byte those of 1.1.2.
   program with several threads could abort (exit 134 or 217) and leave a part
   of the archive. `-m3` to `-m5` now go on with fewer threads when the blocks
   do not fit; the archive is the same.
-- **`-M` counts all the memory of a v6 archive.** It left out the lists of
-  matches, and the real use could be several times the limit. A tight limit
-  may now refuse an archive that passed before.
+- **`-M` counts the lists of matches of a v6 archive.** It left them out,
+  and the real use could be several times the limit. A tight limit
+  may now refuse an archive that passed before. As before, it does not count
+  the body of a `-dup` archive.
 - `-m6` and `-m7` still keep an index that grows with the input and with a
   shorter `-l`. When it does not fit, the message says so and what to do.
 
