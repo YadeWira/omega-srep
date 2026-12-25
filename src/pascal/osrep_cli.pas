@@ -615,7 +615,20 @@ begin
   try
     try
       repeat
-        N := H.Read(Buf[0], Length(Buf));
+        { not H.Read: it returns 0 for an error too, and half of the input
+          would be taken for all of it }
+        N := FileRead(InH, Buf[0], Length(Buf));
+        if N < 0 then
+        begin
+{$IFDEF WINDOWS}
+          { the writer closed the pipe: that is its end }
+          if GetLastOSError = 109 then
+            N := 0
+          else
+{$ENDIF}
+          raise EReadError.Create('cannot read stdin: ' +
+            SysErrorMessage(GetLastOSError));
+        end;
         if N > 0 then
         begin
           if (T = nil) and (M.Size + N > StdinMemLimit) then

@@ -32,7 +32,7 @@ const
   OsrepNearBlockSize    = 32 shl 20;   { -m7's default }
 
   { the product version, not the format version }
-  OsrepProductVersion   = '1.1.1';
+  OsrepProductVersion   = '1.1.2';
   OsrepProductDate      = '2026-12-25';
 
   OsrepHeaderSize       = 28;

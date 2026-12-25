@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 1.1.1. The library
+**Normative.** This describes the command line of OSREP 1.1.2. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -281,6 +281,10 @@ Memory grows with the input: about 840 MB for 373 MB of input with `--for=xz`,
   over 4 GiB with `-l32`, 8 GiB with `-l64`, 16 GiB with `-l128`, 64 GiB with
   `-l512`; on 32-bit Windows, with 2 GB in all, it runs out before. Up to 1.1.0
   it stopped with an access violation.
+- **stdin and read errors**: up to 1.1.1, an error while reading stdin (a failing
+  disk or network share behind `osrep - out < file`) was taken for its end, and
+  the archive had only the data read before it, with exit code 0. It is now
+  error 3. Inputs given by name were never affected.
 - **`--verify` does not rebuild the data**: `-d` can still refuse an archive
   that it accepts.
 - **`-l`, `-c` and `-a`** go up to 2147483647; more is error 2.

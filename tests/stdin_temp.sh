@@ -92,6 +92,15 @@ set -e
 [ "$rc" = 4 ] || fail "damaged archive: exit $rc ($(cat "$TMP/err"))"
 empty_t
 
+echo "== a read error is not the end of the input =="
+set +e
+"$OSREP" -m6 --temp="$T" - "$TMP/dir.osr" < "$TMP" >/dev/null 2>"$TMP/err"   # a directory
+rc=$?
+set -e
+[ "$rc" = 3 ] || fail "read error on stdin: exit $rc ($(cat "$TMP/err"))"
+[ ! -e "$TMP/dir.osr" ] || fail "read error on stdin: an output was left"
+empty_t
+
 echo "== --temp errors =="
 set +e
 "$OSREP" -d --temp="$TMP/nonexistent" - - < "$TMP/small.pipe.osr" >/dev/null 2>&1
