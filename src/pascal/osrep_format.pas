@@ -25,8 +25,8 @@ const
   OsrepVersionV7        = 7;
 
   { the product version, not the format version }
-  OsrepProductVersion   = '1.0.0';
-  OsrepProductDate      = '2026-12-24';
+  OsrepProductVersion   = '1.0.1';
+  OsrepProductDate      = '2026-12-25';
 
   OsrepHeaderSize       = 28;
   OsrepFooterSize       = 36;

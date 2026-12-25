@@ -174,8 +174,9 @@ fpc -Mobjfpc -O2 -Sh -Co -Cr -Fu"$ROOT/src/pascal" -Fo"$NAT" -FU"$NAT/uco" \
 python3 "$ROOT/tests/far_pairs.py" "$TMP/far.bin" || fail "far_pairs.py"
 for x in "$NAT/osrep-co" "$NAT/osrep" "$REF/osrep"; do
   "$x" --for=xz --window=16kb "$TMP/far.bin" "$TMP/far.osr" || fail "far pairs: $x"
-  md5sum < "$TMP/far.osr"
-done | sort -u | wc -l | grep -qx 1 || fail "far pairs: the builds differ"
+  [ "$x" = "$NAT/osrep-co" ] && cp "$TMP/far.osr" "$TMP/far1.osr"
+  cmp "$TMP/far1.osr" "$TMP/far.osr" || fail "far pairs: $x: other bytes"
+done
 "$NAT/osrep" -d "$TMP/far.osr" - | cmp - "$TMP/far.bin" || fail "far pairs: round trip"
 
 echo "== matches cross blocks =="
