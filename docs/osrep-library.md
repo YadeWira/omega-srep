@@ -120,7 +120,7 @@ typedef struct osrep_options {
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
-const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.0.0" */
+const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.0.1" */
 int OSREP_CALL osrep_api_version(void);           /* desde la API 3 */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
@@ -231,7 +231,7 @@ misma forma que `srep_run`:
 ```c
 int osrep_run(int argc, char **argv, intptr_t in_handle,
               intptr_t out_handle, intptr_t err_handle);
-const char *osrep_version(void);   /* "OSREP 1.0.0" */
+const char *osrep_version(void);   /* "OSREP 1.0.1" */
 ```
 
 - `argv[0]` es el nombre del programa ("osrep") y el resto son los

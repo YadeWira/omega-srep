@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 1.0.0. The library
+**Normative.** This describes the command line of OSREP 1.0.1. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
