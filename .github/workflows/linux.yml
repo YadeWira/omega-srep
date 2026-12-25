@@ -44,7 +44,7 @@ jobs:
           - group: format v6
             tests: v6_encode fuzz_v6 hostile
           - group: format v7
-            tests: v7_longrange fuzz_v7
+            tests: v7_longrange fuzz_v7 v8_near
           - group: over 2 GiB
             tests: big_2gib
           - group: library
