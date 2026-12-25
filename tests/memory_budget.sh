@@ -84,7 +84,14 @@ set -e
 
 echo "== -M holds while the window of a v6 archive shrinks and grows =="
 W="$(dirname "$0")/fixtures/v6_window.osr"   # 4 blocks of 8 MiB, matches from block to block
-kb="$(/usr/bin/time -f %M "$BIN" -d -M9 "$W" "$TMP/w.out" 2>&1 >/dev/null)" || fail "-M9: $kb"
+kb="$(python3 - "$BIN" -d -M9 "$W" "$TMP/w.out" <<'PY'
+import resource, subprocess, sys
+r = subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL)
+kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+print(kb // 1024 if sys.platform == 'darwin' else kb)
+sys.exit(r.returncode)
+PY
+)" || fail "-M9: $kb"
 [ "$(wc -c < "$TMP/w.out")" -eq 33554432 ] || fail "-M9 size"
 [ "$kb" -lt 14000 ] || fail "-M9 took $kb kB"
 
