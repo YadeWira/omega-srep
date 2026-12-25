@@ -103,6 +103,9 @@ if [ -f "$B/nat/orep_core.o" ] &&
   for f in "$C/mixed.bin" "$C/text.bin" "$C/tiny.bin" "$W/empty.bin" "$W/versions.bin"; do
     for t in 1 3 5; do
       "$W/api-nat/orep_api" "$f" $t >/dev/null || bad "API checks: $f -t$t"
+      # several segments per block: the search really uses the helpers
+      "$W/api-nat/orep_api" "$f" $t 524288 >/dev/null ||
+        bad "API checks: $f -t$t, 512 KiB blocks"
     done
     "$W/api-ref/orep_api" "$f" 2 >/dev/null || bad "API checks (reference): $f"
   done
@@ -172,10 +175,11 @@ for sig in INT TERM; do
   kill -s $sig $pid; wait $pid; rc=$?
   [ ! -e "$W/sig.orp" ] || bad "SIG$sig left sig.orp (status $rc)"
 done
-# the default really runs two workers, as -t2 does: main + 2 (0.0.13 ran one
-# thread on Linux)
+# the default really runs -t4, or one thread per CPU with fewer: main + n
+# (0.0.13 ran one thread on Linux)
 if [ -r /proc/self/status ] && [ "$(nproc)" -ge 2 ]; then
-  for t in default:3 -t2:3 -t1:1; do
+  d=$(nproc); [ $d -gt 4 ] && d=4
+  for t in default:$((d + 1)) -t2:3 -t1:1; do
     opt=${t%:*}; [ "$opt" = default ] && opt=
     "$NAT" -q $opt "$W/big.bin" "$W/thr.orp" &
     pid=$!; max=0
@@ -193,6 +197,12 @@ echo "== stdin / stdout"
 "$NAT" -q - - < "$C/mixed.bin" > "$W/s.orp" || bad "stdin encode"
 "$NAT" -q -d - - < "$W/s.orp" > "$W/s.dec" || bad "stdout decode"
 cmp -s "$C/mixed.bin" "$W/s.dec" || bad "stdin/stdout round trip"
+
+echo "== a read error is not the end of the input"
+"$NAT" -q - "$W/dir.orp" < "$W" 2>"$W/dir.err"; r=$?   # reading a directory fails
+[ $r = 1 ] || bad "read error on stdin: exit $r"
+[ ! -e "$W/dir.orp" ] || bad "read error on stdin: an output was left"
+grep -q "cannot read" "$W/dir.err" || bad "read error on stdin: no message"
 
 echo "== memory limit"
 "$NAT" -q -w64m "$C/text.bin" "$W/m.orp"

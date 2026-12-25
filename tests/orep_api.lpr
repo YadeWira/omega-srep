@@ -5,7 +5,7 @@
   - OREP_FLUSH in the middle gives a valid stream that decodes to the input
   - OrepEncodeBuf / OrepDecodeBuf round trip, and the decoder's MemLimit
 
-    orep_api <file> [threads] }
+    orep_api <file> [threads [block size]] }
 
 program orep_api;
 
@@ -154,6 +154,64 @@ begin
   Check(R = OREP_END, 'encode ended with ' + OrepErrorText(R));
 end;
 
+{ the same without copies: input straight into the encoder (Room/Filled, at
+  most InStep bytes at a time), long literal runs taken from it
+  (Peek/Skip, uneven pieces); Taken = the bytes that went out that way }
+function EncodeDirect(var E: TOrepEnc; const Src: TBytes; InStep,
+  OutStep: SizeUInt; out Taken: SizeUInt): TBytes;
+var
+  NextIn, NextOut, Data: PByte;
+  AvailIn, AvailOut, Given, N, Cnt, Idle: SizeUInt;
+  Buf: array of Byte;
+  R, Mode, Step: Integer;
+begin
+  Result := nil;
+  Taken := 0;
+  SetLength(Buf, OutStep);
+  Given := 0;
+  Step := 0;
+  Idle := 0;
+  repeat
+    OrepEncRoom(E, Data, Cnt);
+    N := SizeUInt(Length(Src)) - Given;
+    if N > Cnt then N := Cnt;
+    if N > InStep then N := InStep;
+    if N > 0 then
+    begin
+      Move(Src[Given], Data^, N);
+      OrepEncFilled(E, N);
+      Inc(Given, N);
+    end;
+    if Given >= SizeUInt(Length(Src)) then Mode := OREP_FINISH
+    else Mode := OREP_RUN;
+    NextIn := nil;
+    AvailIn := 0;
+    NextOut := @Buf[0];
+    AvailOut := OutStep;
+    R := OrepEncRun(E, NextIn, AvailIn, NextOut, AvailOut, Mode);
+    Cnt := OutStep - AvailOut;
+    if Cnt > 0 then
+    begin
+      SetLength(Result, SizeUInt(Length(Result)) + Cnt);
+      Move(Buf[0], Result[SizeUInt(Length(Result)) - Cnt], Cnt);
+    end;
+    if N + Cnt > 0 then Idle := 0;
+    OrepEncPeek(E, Data, Cnt);
+    if Cnt > 0 then
+    begin
+      Inc(Step);
+      if Step mod 2 = 1 then Cnt := Cnt div 3 + 1;
+      SetLength(Result, SizeUInt(Length(Result)) + Cnt);
+      Move(Data^, Result[SizeUInt(Length(Result)) - Cnt], Cnt);
+      OrepEncSkip(E, Cnt);
+      Inc(Taken, Cnt);
+      Idle := 0;
+    end;
+    Inc(Idle);
+  until (R <> OREP_OK) or (Idle > 1000);
+  Check(R = OREP_END, 'direct encode ended with ' + OrepErrorText(R));
+end;
+
 function SameBytes(const A, B: TBytes): Boolean;
 begin
   Result := (Length(A) = Length(B)) and
@@ -193,12 +251,12 @@ var
   DD: TOrepDec;
   S: TBytes;
   Pass, Step, R: Integer;
-  N: SizeUInt;
+  N, Taken: SizeUInt;
 
 begin
   if ParamCount < 1 then
   begin
-    WriteLn('usage: orep_api <file> [threads]');
+    WriteLn('usage: orep_api <file> [threads [block size]]');
     Halt(2);
   end;
   Src := LoadFile(ParamStr(1));
@@ -215,6 +273,7 @@ begin
   OrepParamsDefault(P);
   P.Window := 1 shl 20;
   P.Chunk := 64 * 1024;
+  if ParamCount >= 3 then P.Chunk := StrToInt(ParamStr(3));
   P.MinLen := 32;
   if ParamCount >= 2 then P.Threads := StrToInt(ParamStr(2));
 
@@ -228,6 +287,22 @@ begin
   Check(SameBytes(A, B), 'small pieces give a different stream');
   C := Decode(A, 0, Code);
   Check((Code = OREP_OK) and SameBytes(C, Src), 'round trip');
+
+  { input and output without copies: the same stream }
+  P.DirectOut := 300;
+  Check(OrepEncInit(E, P) = OREP_OK, 'init direct');
+  B := EncodeDirect(E, Src, 1 shl 30, 1 shl 20, Taken);
+  Check(SameBytes(A, B), 'direct I/O gives a different stream');
+  Check(OrepEncReset(E) = OREP_OK, 'reset direct');
+  B := EncodeDirect(E, Src, 1000, 7, N);
+  Check(SameBytes(A, B), 'direct I/O in pieces gives a different stream');
+  Check(Taken = N, 'direct output depends on the buffers');
+  OrepEncEnd(E);
+  P.DirectOut := 0;
+  Check(OrepEncInit(E, P) = OREP_OK, 'init direct input');
+  B := EncodeDirect(E, Src, 3000, 999, Taken);
+  Check(SameBytes(A, B) and (Taken = 0), 'direct input alone');
+  OrepEncEnd(E);
 
   { reset: the second stream as from a new state }
   Check(OrepEncInit(E, P) = OREP_OK, 'init 3');
@@ -377,7 +452,9 @@ begin
   { whole buffers, and the memory limit }
   if Length(Src) > 0 then
   begin
+    P.DirectOut := 100;     { must not matter here }
     Code := OrepEncodeBuf(@Src[0], Length(Src), P, BP, BN);
+    P.DirectOut := 0;
     Check(Code = OREP_OK, 'EncodeBuf');
     if Code = OREP_OK then
     begin

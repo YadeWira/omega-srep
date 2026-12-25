@@ -56,7 +56,7 @@ unit orep;
 
 interface
 
-uses {$IFDEF WINDOWS}Windows,{$ENDIF}{$IFDEF UNIX}Unix,{$ENDIF} SysUtils;
+uses {$IFDEF WINDOWS}Windows,{$ENDIF}{$IFDEF UNIX}BaseUnix, Unix,{$ENDIF} SysUtils;
 
 const
   OREP_OK = 0;
@@ -70,7 +70,7 @@ const
   OREP_FLUSH = 1;      { end the current block now (the stream goes on) }
   OREP_FINISH = 2;     { no more input: write the end of the stream }
 
-  OREP_VERSION_STR = '0.0.14';
+  OREP_VERSION_STR = '0.0.15';
   OREP_FORMAT = 4;
 
   OREP_MIN_MATCH = 16;               { format minimum match length }
@@ -102,7 +102,8 @@ type
                           backend (default 0) }
     Density: LongWord;  { anchors: about one per (MinLen - gram) / Density
                           positions; higher finds more short matches and is
-                          slower and uses more table (default 4) }
+                          slower and uses more table (default 0 = 8 with
+                          MinLen >= 512, else 4) }
     Cands: LongWord;    { candidates tried per anchor, 1..4 (default 4):
                           more finds longer matches and is slower; 1
                           keeps one table entry per gram }
@@ -135,6 +136,10 @@ type
                           Waking a thread costs ~0.05..0.5 ms, so with no
                           budget a short spin is faster; with a tight
                           budget 0 gives the token back at once. }
+    DirectOut: LongWord; { > 0: OrepEncRun does not copy a literal run (what
+                          is left of it) of at least this many bytes; it
+                          returns OREP_OK before it and the caller takes it
+                          with OrepEncPeek and OrepEncSkip (default 0) }
   end;
 
   POrepCfg = ^TOrepCfg;
@@ -184,10 +189,27 @@ type
     SegSt: PLongWord;                           { NSlot: 1 anchored }
     NSlot: LongWord;
     SLock: TRTLCriticalSection;  { the counters below }
+    SCrc: LongWord;              { of the block, computed with the search }
+    SCrcSt: LongWord;            { 0 to do, 1 being done, 2 done }
+    DirectOut: LongWord;
+    TableMap: SizeUInt;          { bytes mapped for the table, 0 = heap }
+    TableCold: Boolean;          { mapped and not touched yet }
     SNSeg, SNextA, SPrb, SSel: LongWord;
-    SProbeBusy, SSelBusy, SFail, SLockInit: Boolean;
+    SSelBusy, SFail, SLockInit: Boolean;
     SGen: LongInt;               { bumped when a task ends }
-    SDriver: TThreadID;          { the thread that probes }
+    { the table in 1 shl SLg shards (orep_core.c, "the probe in shards"):
+      shard S is probed by SOwner[S], its segments in order; SPrb = the
+      segments probed in all of them }
+    SLg: LongWord;
+    SPrbS: array[0..3] of LongWord;
+    SBusyS: array[0..3] of Boolean;
+    SOwner: array[0..3] of TThreadID;
+    Order: PLongWord;            { NSlot * OREP_SUB }
+    ShOff: PLongWord;            { NSlot * 8: where each shard starts }
+    ShCnt: PLongWord;            { NSlot * 4: its anchors with a candidate }
+    Forced: PQWord;              { NSlot * OREP_SUB / 64 bits, and as many
+                                   for orep_merge }
+    SDriver: TThreadID;          { the thread that runs the search }
     SDrvItem: LongInt;           { its participant index, -1 before }
     SLitStart, SNMc: LongWord;   { select's state }
     NPart: LongWord;             { participants: workers + 1 }
@@ -256,6 +278,18 @@ function OrepEncRun(var E: TOrepEnc; var NextIn: PByte; var AvailIn: SizeUInt;
 { start a new stream with the same parameters, keeping the memory and the
   threads (the same bytes as a new state) }
 function OrepEncReset(var E: TOrepEnc): Integer;
+{ input without a copy: the free part of the encoder's own buffer (Room 0:
+  call OrepEncRun, with AvailIn 0, until its output is drained).  Write up
+  to Room bytes at Data, say how many with OrepEncFilled, and call
+  OrepEncRun. }
+procedure OrepEncRoom(var E: TOrepEnc; out Data: PByte; out Room: SizeUInt);
+procedure OrepEncFilled(var E: TOrepEnc; N: SizeUInt);
+{ output without a copy, with P.DirectOut > 0: after OrepEncRun, the literal
+  run it stopped at (Count 0: none), in the encoder's memory; it stays valid
+  until the next call of OrepEncRun.  Skip takes Count bytes of it or
+  fewer. }
+procedure OrepEncPeek(var E: TOrepEnc; out Data: PByte; out Count: SizeUInt);
+procedure OrepEncSkip(var E: TOrepEnc; N: SizeUInt);
 procedure OrepEncEnd(var E: TOrepEnc);
 
 function OrepDecInit(out D: TOrepDec; MemLimit: QWord): Integer;
@@ -291,10 +325,18 @@ function orep_anchors(c: POrepCfg; p: PByte; s0, s1: LongWord;
 function orep_probe(c: POrepCfg; cabs: QWord; apos, aidx,
   atag: PLongWord; nl: LongWord; cand4: PLongWord): LongWord; cdecl;
   external name 'orep_probe';
+procedure orep_split(c: POrepCfg; apos, aidx: PLongWord; na, lg: LongWord;
+  ord, off: PLongWord; bits: PQWord); cdecl; external name 'orep_split';
+function orep_probes(c: POrepCfg; cabs: QWord; apos, aidx, atag,
+  ord: PLongWord; n: LongWord; cand4: PLongWord): LongWord; cdecl;
+  external name 'orep_probes';
+function orep_merge(ord, off, cnt: PLongWord; na, lg: LongWord; bits,
+  hits: PQWord; clist, cmap: PLongWord): LongWord; cdecl;
+  external name 'orep_merge';
 function orep_vselect(c: POrepCfg; cabs, cphys: QWord; clen: LongWord;
   apos, cand4, clist: PLongWord; nc: LongWord; cap: QWord; var litstart,
-  nm: LongWord; lit, len: PLongWord; dist: PQWord; mcap: QWord): LongInt;
-  cdecl; external name 'orep_vselect';
+  nm: LongWord; lit, len: PLongWord; dist: PQWord; mcap: QWord;
+  cmap: PLongWord): LongInt; cdecl; external name 'orep_vselect';
 function orep_cont(c: POrepCfg; cabs, cphys: QWord; clen: LongWord;
   prev_dist: QWord): LongWord; cdecl; external name 'orep_cont';
 function orep_crc32c(t: PLongWord; crc: LongWord; p: PByte;
@@ -401,7 +443,7 @@ begin
   P.MinLen := 64;
   P.Chunk := 4 * 1024 * 1024;
   P.Align := 0;
-  P.Density := 4;
+  P.Density := 0;
   P.MinDist := 0;
   P.Threads := 1;
   P.Cands := 4;
@@ -413,6 +455,7 @@ begin
   P.OnCallerWaitEnd := nil;
   P.OnWorkerTryBusy := nil;
   P.SpinUs := 2000;
+  P.DirectOut := 0;
 end;
 
 function CheckParams(const P: TOrepParams): Boolean;
@@ -422,7 +465,7 @@ begin
     (P.Chunk >= OREP_MIN_CHUNK) and (P.Chunk <= OREP_MAX_CHUNK) and
     (P.Chunk and (P.Chunk - 1) = 0) and
     (P.Align <= 4096) and (P.Align <= P.MinLen) and
-    (P.Density >= 1) and (P.Density <= 64) and (P.Threads <= 256) and
+    (P.Density <= 64) and (P.Threads <= 256) and
     (P.Cands >= 1) and (P.Cands <= 4) and (P.RunKeep <= 65536);
 end;
 
@@ -484,14 +527,22 @@ end;
 procedure Derive(const P: TOrepParams; W: QWord; out Gram, SMask, MaxGap,
   TBits, MinKeep, SShift: LongWord);
 var
-  S, Cov, SB: LongWord;
+  S, Cov, SB, De: LongWord;
   Ent: QWord;
 begin
+  De := P.Density;
+  if De = 0 then
+  begin
+    { long matches need few anchors: twice as many cost little there and
+      find the ones next to the minimum }
+    De := 4;
+    if P.MinLen >= 512 then De := 8;
+  end;
   Gram := P.MinLen div 2;
   if Gram > 32 then Gram := 32;
   Cov := P.MinLen - Gram + 1;
   S := 1;
-  while S * 2 <= Cov div P.Density do S := S * 2;
+  while S * 2 <= Cov div De do S := S * 2;
   SMask := S - 1;
   SB := 0;
   while (LongWord(1) shl SB) < S do Inc(SB);
@@ -505,8 +556,9 @@ begin
 end;
 
 { buckets of the anchor table: one per 4 expected anchors of the window,
-  rounded up to 64 (not to a power of two: a bucket is picked by a
-  multiply), from 1024 to 2^30 }
+  or 3/4 of that when there is one every 4 bytes or fewer (the table is
+  then most of the memory, and loses little), rounded up to 64 (not to a
+  power of two: a bucket is picked by a multiply), from 1024 to 2^30 }
 function NBuckFor(const P: TOrepParams; W: QWord): LongWord;
 var
   G, SM, MG, TB, MK, SS: LongWord;
@@ -514,6 +566,7 @@ var
 begin
   Derive(P, W, G, SM, MG, TB, MK, SS);
   Ent := W div (SM + 1) div 4;
+  if SM < 4 then Ent := Ent * 3 div 4;
   Ent := (Ent + 63) and not QWord(63);
   if Ent < 1024 then Ent := 1024;
   if Ent > (QWord(1) shl 30) then Ent := QWord(1) shl 30;
@@ -540,6 +593,13 @@ begin
   Result := RingFor(W, P.Chunk) + P.Chunk + QWord(32) * NBuckFor(P, W) + 64 +
     QWord(SlotsFor(P.Threads)) * OREP_SUB * 28 +
     QWord(Cap) * 32 + QWord(Cap) * 15 + 4160 + SizeOf(TOrepEnc);
+  { the anchors of a segment by table shard }
+  if P.Threads >= 2 then
+    Inc(Result, QWord(SlotsFor(P.Threads)) * (OREP_SUB * 4 + 48 +
+      OREP_SUB div 64 * 16));
+  { the ring's pointers, the segments' state, threads and their events }
+  Inc(Result, (RingFor(W, P.Chunk) div P.Chunk + 1) * SizeOf(Pointer) +
+    QWord(SlotsFor(P.Threads)) * 8 + 16384 + QWord(P.Threads) * 1024);
 end;
 
 function OrepDecMemory(Window: QWord; Chunk: LongWord): QWord;
@@ -868,15 +928,87 @@ begin
   end;
 end;
 
+{ the probe in shards: see orep_core.c }
+procedure orep_split(c: POrepCfg; apos, aidx: PLongWord; na, lg: LongWord;
+  ord, off: PLongWord; bits: PQWord);
+var
+  I, S, N, Prev: LongWord;
+  Inv: QWord;
+begin
+  Inv := ((QWord(1) shl (32 + lg)) - 1) div c^.NBuck;
+  N := 0;
+  for S := 0 to (1 shl lg) - 1 do
+  begin
+    off[S] := N;
+    for I := 1 to na do
+      if (aidx[I - 1] * Inv) shr 32 = S then
+      begin
+        ord[N] := I - 1;
+        Inc(N);
+      end;
+  end;
+  off[1 shl lg] := N;
+  Prev := 0;
+  if na > 0 then Prev := apos[0] and not LongWord(OREP_SUB - 1);
+  for I := 1 to (na + 63) div 64 do bits[I - 1] := 0;
+  if c^.PLim <> 0 then
+    for I := 1 to na do
+    begin
+      if apos[I - 1] - Prev = c^.MaxGap then
+        bits[(I - 1) shr 6] := bits[(I - 1) shr 6] or
+          (QWord(1) shl ((I - 1) and 63));
+      Prev := apos[I - 1];
+    end;
+end;
+
+function orep_probes(c: POrepCfg; cabs: QWord; apos, aidx, atag,
+  ord: PLongWord; n: LongWord; cand4: PLongWord): LongWord;
+var
+  K, I: LongWord;
+begin
+  Result := 0;
+  for K := 1 to n do
+  begin
+    I := ord[K - 1];
+    ProbeRef(c, cabs, apos + I, aidx + I, atag + I, 1, cand4 + 4 * Result);
+    ord[Result] := I;
+    if cand4[4 * Result] <> 0 then Inc(Result);
+  end;
+end;
+
+function orep_merge(ord, off, cnt: PLongWord; na, lg: LongWord; bits,
+  hits: PQWord; clist, cmap: PLongWord): LongWord;
+var
+  I, K, S: LongWord;
+  Fo: Boolean;
+begin
+  for I := 1 to na do cmap[I - 1] := $FFFFFFFF;
+  for S := 0 to (1 shl lg) - 1 do
+    for K := 1 to cnt[S] do
+      cmap[ord[off[S] + K - 1]] := off[S] + K - 1;
+  Result := 0;
+  for I := 1 to na do
+  begin
+    Fo := (bits[(I - 1) shr 6] shr ((I - 1) and 63)) and 1 <> 0;
+    if Fo or (cmap[I - 1] <> $FFFFFFFF) then
+    begin
+      clist[Result] := (I - 1) or (LongWord(System.Ord(Fo)) shl 31);
+      Inc(Result);
+    end;
+  end;
+end;
+
 { verify and select in one pass over the listed anchors: those inside a
   match already chosen are not verified (orep_select would skip them); a
   forced one tries the period of its gram first }
 function orep_vselect(c: POrepCfg; cabs, cphys: QWord; clen: LongWord;
   apos, cand4, clist: PLongWord; nc: LongWord; cap: QWord; var litstart,
-  nm: LongWord; lit, len: PLongWord; dist: PQWord; mcap: QWord): LongInt;
+  nm: LongWord; lit, len: PLongWord; dist: PQWord; mcap: QWord;
+  cmap: PLongWord): LongInt;
 var
   I, J, K, Cd, F, B, P, PLim: LongWord;
   C5: array[0..4] of LongWord;
+  C4: PLongWord;
 begin
   PLim := c^.PLim;
   if PLim >= c^.MaxGap then PLim := c^.MaxGap - 1;
@@ -885,20 +1017,24 @@ begin
   begin
     J := clist[I - 1] and $7FFFFFFF;
     if apos[J] < litstart then Continue;
+    if cmap = nil then C4 := cand4 + 4 * J
+    else if cmap[J] = $FFFFFFFF then C4 := nil
+    else C4 := cand4 + 4 * cmap[J];
     P := 0;
     if clist[I - 1] and $80000000 <> 0 then
       P := Period(c, cphys, apos[J], PLim);
     if P <> 0 then
     begin
       C5[0] := P;
-      for K := 0 to 3 do C5[K + 1] := cand4[4 * J + K];
+      for K := 0 to 3 do
+        if C4 = nil then C5[K + 1] := 0 else C5[K + 1] := C4[K];
       orep_verify(c, cabs, cphys, clen, apos + J, @C5[0], 1, c^.Cands + 1,
         LongWord(cap), @Cd, @F, @B);
     end
     else
     begin
-      if cand4[4 * J] = 0 then Continue;
-      orep_verify(c, cabs, cphys, clen, apos + J, cand4 + 4 * J, 1,
+      if (C4 = nil) or (C4[0] = 0) then Continue;
+      orep_verify(c, cabs, cphys, clen, apos + J, C4, 1,
         c^.Cands, LongWord(cap), @Cd, @F, @B);
     end;
     if orep_select(c, cabs, cphys, clen, apos + J, @Cd, @F, @B, 1, LongWord(cap),
@@ -1093,6 +1229,10 @@ begin
       RTLEventWaitFor(Wk^.Go, 100);
     ReadBarrier;
     MyGen := P^.Gen;
+    { Quit and Allowed are written before Gen: read them after it (a CPU
+      with weak ordering could see the last Gen with an old Quit, and this
+      thread would then sleep for ever) }
+    ReadBarrier;
     if P^.Quit then Break;
     Join := False;
     if Wk^.Idx >= P^.Allowed then Continue;
@@ -1248,31 +1388,59 @@ type
 { The segments of a block go through three stages (see orep_core.c):
   the anchors run on any thread in any order, the probe and the select
   (which verifies the anchors it looks at) one segment at a time in
+  order; the probe is split in shards of the table, and each shard goes in
   order.  Every thread that helps runs SearchLoop: under SLock it takes
   the most urgent task (probe, select, then the anchors of a new segment
   while a slot is free), runs it outside the lock, and marks it done.
-  The probes run in segment order, so the table ends as with one thread,
-  and the stream is the same with any number.  With no helpers,
+  Each shard is probed in segment order, so the table ends as with one
+  thread, and the stream is the same with any number.  With no helpers,
   SearchBlock runs the three in turn, without the lock. }
 
 const
   TASK_NONE = 0; TASK_ANCHORS = 1; TASK_PROBE = 2; TASK_SELECT = 4;
-  TASK_DONE = 5;
+  TASK_DONE = 5; TASK_CRC = 6;
 
-{ under SLock: the next task, its segment in K.  Only the thread that
-  drives the search (Driver) probes: the table, the only thing the probe
-  touches, then stays in its caches and near its memory. }
-function TakeTask(E: POrepEnc; Driver: Boolean; out K: LongWord): Integer;
+{ under SLock: the next task, its segment in K (a probe: its shard in S).
+  Each shard has an owner, the thread that probes it, block after block:
+  its part of the table, the only thing the probe touches, then stays in
+  its caches.  Shard 0 is the driver's.  Another thread takes a shard over
+  when nobody has it or when its owner is far behind, and the driver when
+  it has nothing else to do, so the search ends even if no helper comes. }
+function TakeTask(E: POrepEnc; Me: TThreadID; Driver: Boolean;
+  out K, S: LongWord): Integer;
+var
+  Pass, I: LongWord;
+
+  function Ready(Sh: LongWord): Boolean;
+  begin
+    Result := (not E^.SBusyS[Sh]) and (E^.SPrbS[Sh] < E^.SNextA) and
+      (E^.SegSt[E^.SPrbS[Sh] mod E^.NSlot] = 1);
+  end;
+
+  function Behind(Sh: LongWord): Boolean;
+  var
+    N: LongWord;
+  begin
+    N := E^.SPrbS[Sh] + 3;
+    Result := (N < E^.SNextA) and (E^.SegSt[N mod E^.NSlot] = 1);
+  end;
+
 begin
   K := 0;
-  if E^.SSel >= E^.SNSeg then Exit(TASK_DONE);
-  if Driver and (not E^.SProbeBusy) and (E^.SPrb < E^.SNextA) and
-    (E^.SegSt[E^.SPrb mod E^.NSlot] = 1) then
-  begin
-    E^.SProbeBusy := True;
-    K := E^.SPrb;
-    Exit(TASK_PROBE);
-  end;
+  S := 0;
+  if (E^.SSel >= E^.SNSeg) and (E^.SCrcSt = 2) then Exit(TASK_DONE);
+  for Pass := 0 to 1 do
+    for I := 0 to (1 shl E^.SLg) - 1 do
+      if ((Pass = 0) = (E^.SOwner[I] = Me)) and Ready(I) and
+        ((Pass = 0) or ((I > 0) and ((E^.SOwner[I] = TThreadID(0)) or
+        Behind(I)))) then
+      begin
+        E^.SOwner[I] := Me;
+        E^.SBusyS[I] := True;
+        K := E^.SPrbS[I];
+        S := I;
+        Exit(TASK_PROBE);
+      end;
   if (not E^.SSelBusy) and (E^.SSel < E^.SPrb) then
   begin
     E^.SSelBusy := True;
@@ -1286,6 +1454,20 @@ begin
     Inc(E^.SNextA);
     Exit(TASK_ANCHORS);
   end;
+  if E^.SCrcSt = 0 then
+  begin
+    E^.SCrcSt := 1;
+    Exit(TASK_CRC);
+  end;
+  if Driver then
+    for I := 1 to (1 shl E^.SLg) - 1 do
+      if Ready(I) then
+      begin
+        E^.SBusyS[I] := True;
+        K := E^.SPrbS[I];
+        S := I;
+        Exit(TASK_PROBE);
+      end;
   Result := TASK_NONE;
 end;
 
@@ -1311,9 +1493,11 @@ procedure SearchLoop(Ctx: Pointer; Item: LongInt);
 var
   E: POrepEnc;
   T: Integer;
-  K, Sl, O, S0, S1, LS, NM: LongWord;
+  K, Sh, Sl, O, S0, S1, LS, NM: LongWord;
   R, G: LongInt;
   Sleeping, Driver: Boolean;
+  Me: TThreadID;
+  CMap: PLongWord;
 begin
   E := Ctx;
   T := TASK_NONE;
@@ -1321,7 +1505,9 @@ begin
   R := 0;
   G := 0;
   Sleeping := False;
-  Driver := GetCurrentThreadId = E^.SDriver;
+  Sh := 0;
+  Me := GetCurrentThreadId;
+  Driver := Me = E^.SDriver;
   if Driver then
   begin
     EnterCriticalSection(E^.SLock);
@@ -1336,7 +1522,14 @@ begin
       Sl := K mod E^.NSlot;
       case T of
         TASK_ANCHORS: E^.SegSt[Sl] := 1;
-        TASK_PROBE: begin Inc(E^.SPrb); E^.SProbeBusy := False; end;
+        TASK_PROBE:
+          begin
+            Inc(E^.SPrbS[Sh]);
+            E^.SBusyS[Sh] := False;
+            E^.SPrb := E^.SPrbS[0];
+            for S0 := 1 to (1 shl E^.SLg) - 1 do
+              if E^.SPrbS[S0] < E^.SPrb then E^.SPrb := E^.SPrbS[S0];
+          end;
         TASK_SELECT:
           begin
             if R < 0 then
@@ -1347,10 +1540,11 @@ begin
             else Inc(E^.SSel);
             E^.SSelBusy := False;
           end;
+        TASK_CRC: E^.SCrcSt := 2;
       end;
       Inc(E^.SGen);
     end;
-    T := TakeTask(E, Driver, K);
+    T := TakeTask(E, Me, Driver, K, Sh);
     { a task ended: wake a sleeper for what it may have opened (this
       thread takes one task itself); all of them at the end }
     if E^.NPart > 1 then
@@ -1385,6 +1579,9 @@ begin
     Sl := K mod E^.NSlot;
     O := Sl * OREP_SUB;
     case T of
+      TASK_CRC:
+        E^.SCrc := OrepCrc32c(0, SlotPtr(E^.Cfg.Slots, E^.Cfg.CShift,
+          E^.BPhysQ), E^.BLen);
       TASK_ANCHORS:
         begin
           S0 := K * OREP_SUB;
@@ -1393,25 +1590,60 @@ begin
           E^.SegCnt[Sl] := orep_anchors(@E^.Cfg,
             SlotPtr(E^.Cfg.Slots, E^.Cfg.CShift, E^.BPhysQ), S0, S1,
             E^.APos + O, E^.AIdx + O, E^.ATag + O);
+          if E^.SLg > 0 then orep_split(@E^.Cfg, E^.APos + O, E^.AIdx + O, E^.SegCnt[Sl],
+            E^.SLg, E^.Order + O, E^.ShOff + 8 * Sl,
+            E^.Forced + 2 * (O shr 6));
         end;
       TASK_PROBE:
-        { the count becomes that of the anchors with a candidate, listed
-          in AIdx }
-        if E^.SegCnt[Sl] > 0 then
-          E^.SegCnt[Sl] := orep_probe(@E^.Cfg, E^.BCAbs, E^.APos + O,
-            E^.AIdx + O, E^.ATag + O, E^.SegCnt[Sl], E^.Cand4 + 4 * O);
+        begin
+          { one shard: the count becomes that of the anchors with a
+            candidate, listed in AIdx }
+          if E^.SLg = 0 then
+          begin
+            E^.SegCnt[Sl] := orep_probe(@E^.Cfg, E^.BCAbs, E^.APos + O,
+              E^.AIdx + O, E^.ATag + O, E^.SegCnt[Sl], E^.Cand4 + 4 * O);
+            Continue;
+          end;
+          S0 := E^.ShOff[8 * Sl + Sh];
+          S1 := E^.ShOff[8 * Sl + Sh + 1];
+          E^.ShCnt[4 * Sl + Sh] := orep_probes(@E^.Cfg, E^.BCAbs,
+            E^.APos + O, E^.AIdx + O, E^.ATag + O, E^.Order + O + S0,
+            S1 - S0, E^.Cand4 + 4 * (O + S0));
+        end;
       TASK_SELECT:
         begin
+          CMap := nil;
+          if E^.SLg > 0 then CMap := E^.ATag + O;
+          if E^.SLg > 0 then E^.SegCnt[Sl] := orep_merge(E^.Order + O, E^.ShOff + 8 * Sl,
+            E^.ShCnt + 4 * Sl, E^.SegCnt[Sl], E^.SLg,
+            E^.Forced + 2 * (O shr 6),
+            E^.Forced + 2 * (O shr 6) + OREP_SUB div 64, E^.AIdx + O,
+            E^.ATag + O);
           LS := E^.SLitStart;
           NM := E^.SNMc;
           R := orep_vselect(@E^.Cfg, E^.BCAbs, E^.BPhysQ, E^.BLen,
             E^.APos + O, E^.Cand4 + 4 * O, E^.AIdx + O, E^.SegCnt[Sl],
-            E^.VCap, LS, NM, E^.SLit, E^.SLen, E^.SDist, E^.Cap);
+            E^.VCap, LS, NM, E^.SLit, E^.SLen, E^.SDist, E^.Cap,
+            CMap);
           E^.SLitStart := LS;
           E^.SNMc := NM;
         end;
     end;
   until False;
+end;
+
+{ Linux gives a 2 MiB page to a write, but a read of a page not there yet
+  (the probe reads a bucket first) ends in 4 KiB ones, and the probe is
+  then ~10 % slower.  So the first search writes to each large page, on all
+  the threads: the time is what the system takes to clear them. }
+procedure TouchTable(Ctx: Pointer; Item: LongInt);
+var
+  E: POrepEnc;
+  O: SizeUInt;
+begin
+  E := Ctx;
+  O := SizeUInt(Item) shl 21;
+  if O < E^.TableMap then PByte(E^.TableRaw)[O] := 0;
 end;
 
 { search the block [BPhysQ, BPhysQ + BLen) (absolute BCAbs) into
@@ -1434,7 +1666,13 @@ begin
   else E.BNPos := 0;
   E.SNSeg := (E.BNPos + OREP_SUB - 1) div OREP_SUB;
   E.SNextA := 0; E.SPrb := 0; E.SSel := 0;
-  E.SProbeBusy := False; E.SSelBusy := False; E.SFail := False;
+  for K := 0 to 3 do
+  begin
+    E.SPrbS[K] := 0;
+    E.SBusyS[K] := False;
+  end;
+  E.SSelBusy := False; E.SFail := False;
+  E.SCrcSt := 0;
   if E.SNSeg > 0 then
   begin
     { helpers: all the workers, or with OnWorkerTryBusy those that get a
@@ -1449,6 +1687,9 @@ begin
     end;
     if H = 0 then
     begin
+      if E.TableCold then
+        for K := 1 to (E.TableMap + (1 shl 21) - 1) shr 21 do
+          TouchTable(@E, K - 1);
       { alone: each segment in turn, with no locks }
       K := 0;
       while (K < E.SNSeg) and not E.SFail do
@@ -1464,21 +1705,30 @@ begin
             E.Cand4);
           if orep_vselect(@E.Cfg, E.BCAbs, E.BPhysQ, E.BLen, E.APos,
             E.Cand4, E.AIdx, N, E.VCap, E.SLitStart, E.SNMc, E.SLit, E.SLen,
-            E.SDist, E.Cap) < 0 then E.SFail := True;
+            E.SDist, E.Cap, nil) < 0 then E.SFail := True;
         end;
         Inc(K);
       end;
     end
     else
     begin
+      if E.TableCold then
+        PoolRun(E.Pool, @TouchTable, @E, (E.TableMap + (1 shl 21) - 1) shr 21,
+          H, False);
       E.SDriver := GetCurrentThreadId;
       E.SDrvItem := -1;
+      E.SOwner[0] := E.SDriver;
+      if H >= 2 then E.SLg := 1 else E.SLg := 0;
       PoolRun(E.Pool, @SearchLoop, @E, H + 1, H, True);
     end;
+    E.TableCold := False;
     if E.OnTry <> nil then
       for K := 1 to H do
         if E.OnIdle <> nil then E.OnIdle(E.HookCtx);
   end;
+  if E.SCrcSt <> 2 then
+    E.SCrc := OrepCrc32c(0, SlotPtr(E.Cfg.Slots, E.Cfg.CShift, E.BPhysQ),
+      E.BLen);
   if E.SFail then Exit(-1);
   Result := E.SNMc;
 end;
@@ -1566,6 +1816,48 @@ end;
 
 { ---- encoder ------------------------------------------------------------- }
 
+{ the anchor table, zeroed.  A large one comes from the system as zero pages
+  (nothing to clear here).  TouchTable makes them present. }
+procedure TableAlloc(var E: TOrepEnc; Size: SizeUInt);
+begin
+  E.TableMap := 0;
+  E.TableRaw := nil;
+  if Size >= 1 shl 20 then
+  begin
+{$IFDEF UNIX}
+    E.TableRaw := fpMMap(nil, Size, PROT_READ or PROT_WRITE,
+      MAP_PRIVATE or MAP_ANONYMOUS, -1, 0);
+    if E.TableRaw = Pointer(-1) then E.TableRaw := nil;
+{$ENDIF}
+{$IFDEF WINDOWS}
+    E.TableRaw := VirtualAlloc(nil, Size, MEM_RESERVE or MEM_COMMIT,
+      PAGE_READWRITE);
+{$ENDIF}
+    if E.TableRaw <> nil then
+    begin
+      E.TableMap := Size;
+      E.TableCold := True;
+    end;
+  end;
+  if E.TableRaw = nil then E.TableRaw := AllocMem(Size);
+end;
+
+procedure TableFree(var E: TOrepEnc);
+begin
+  if E.TableMap = 0 then
+  begin
+    if E.TableRaw <> nil then FreeMem(E.TableRaw);
+  end
+{$IFDEF UNIX}
+  else fpMUnmap(E.TableRaw, E.TableMap)
+{$ENDIF}
+{$IFDEF WINDOWS}
+  else VirtualFree(E.TableRaw, 0, MEM_RELEASE)
+{$ENDIF};
+  E.TableRaw := nil;
+  E.TableMap := 0;
+end;
+
 procedure EncFree(var E: TOrepEnc);
 var
   I: LongWord;
@@ -1574,8 +1866,7 @@ begin
   if E.InFlight and E.ViaCoord then CoordWait(E);
   E.InFlight := False;
   FreeSlots(E.Cfg.Slots, E.Cfg.RingSize, E.Cfg.CShift);
-  if E.TableRaw <> nil then FreeMem(E.TableRaw);
-  E.TableRaw := nil;
+  TableFree(E);
   CoordFree(POrepCoord(E.Coord));
   E.Coord := nil;
   PoolFree(POrepPool(E.Pool));
@@ -1593,6 +1884,11 @@ begin
   if E.SegCnt <> nil then FreeMem(E.SegCnt);
   if E.SegSt <> nil then FreeMem(E.SegSt);
   E.SegCnt := nil; E.SegSt := nil;
+  if E.Order <> nil then FreeMem(E.Order);
+  if E.ShOff <> nil then FreeMem(E.ShOff);
+  if E.ShCnt <> nil then FreeMem(E.ShCnt);
+  if E.Forced <> nil then FreeMem(E.Forced);
+  E.Order := nil; E.ShOff := nil; E.ShCnt := nil; E.Forced := nil;
   if E.Cand4 <> nil then FreeMem(E.Cand4);
   E.Cand4 := nil;
   if E.APos <> nil then FreeMem(E.APos);
@@ -1660,13 +1956,26 @@ begin
   E.StageCap := E.Cap * 15 + 64 + 4096;
   try
     E.Cfg.NBuck := NBuckFor(P, W);
-    E.TableRaw := AllocMem(SizeUInt(32) * E.Cfg.NBuck + 64);
+    { more than a 32-bit program can address }
+    if QWord(32) * E.Cfg.NBuck + 64 > QWord(High(SizeUInt) div 2) then
+    begin
+      EncFree(E);
+      Exit(OREP_E_MEM);
+    end;
+    TableAlloc(E, SizeUInt(32) * E.Cfg.NBuck + 64);
     E.Cfg.Table := PQWord((PtrUInt(E.TableRaw) + 63) and not PtrUInt(63));
     E.NSlot := SlotsFor(P.Threads);
     E.APos := GetMem(E.NSlot * OREP_SUB * 4);
     E.AIdx := GetMem(E.NSlot * OREP_SUB * 4);
     E.ATag := GetMem(E.NSlot * OREP_SUB * 4);
     E.Cand4 := GetMem(E.NSlot * OREP_SUB * 16);
+    if P.Threads >= 2 then
+    begin
+      E.Order := GetMem(E.NSlot * OREP_SUB * 4);
+      E.ShOff := AllocMem(E.NSlot * 32);
+      E.ShCnt := AllocMem(E.NSlot * 16);
+      E.Forced := GetMem(E.NSlot * (OREP_SUB div 64) * 16);
+    end;
     E.SegCnt := AllocMem(E.NSlot * 4);
     E.SegSt := AllocMem(E.NSlot * 4);
     E.Lit := GetMem(E.Cap * 4);
@@ -1692,6 +2001,7 @@ begin
   E.OnWaitBegin := P.OnCallerWaitBegin;
   E.OnWaitEnd := P.OnCallerWaitEnd;
   E.SpinUs := P.SpinUs;
+  E.DirectOut := P.DirectOut;
   E.OnTry := P.OnWorkerTryBusy;
   if E.Coord <> nil then
     E.Pool := PoolCreate(P.Threads, P.OnWorkerBusy, P.OnWorkerIdle,
@@ -1852,8 +2162,7 @@ begin
   Inc(E.StageLen, Pad);
   Inc(E.StreamPos, QWord(E.StageLen) + (E.BlkLen - SumLen) + 4);
   E.StagePos := 0;
-  E.BlockCrc := OrepCrc32c(0, SlotPtr(E.Cfg.Slots, E.Cfg.CShift, E.BlkPhys),
-    E.BlkLen);
+  E.BlockCrc := E.SCrc;
   E.LitRun := 0;
   E.LitOff := 0;
   E.LitBase := 0;
@@ -1962,6 +2271,7 @@ begin
            end;
            if AvailOut = 0 then Exit(OREP_OK);
            K := Cnt - E.LitOff;
+           if (E.DirectOut > 0) and (K >= E.DirectOut) then Exit(OREP_OK);
            if K > AvailOut then K := AvailOut;
            Move(SlotPtr(E.Cfg.Slots, E.Cfg.CShift,
              E.BlkPhys + E.LitBase + E.LitOff)^, NextOut^, K);
@@ -1987,6 +2297,47 @@ begin
     else
       Exit(OREP_E_PARAM);
     end;
+end;
+
+procedure OrepEncRoom(var E: TOrepEnc; out Data: PByte; out Room: SizeUInt);
+begin
+  Data := nil;
+  Room := 0;
+  if (not E.Inited) or E.Ended or (E.Phase <> 1) or (E.Fill >= E.Chunk) then
+    Exit;
+  Data := SlotPtr(E.Cfg.Slots, E.Cfg.CShift, E.SlotPhys + E.Fill);
+  Room := E.Chunk - E.Fill;
+end;
+
+procedure OrepEncFilled(var E: TOrepEnc; N: SizeUInt);
+begin
+  if (not E.Inited) or E.Ended or (E.Phase <> 1) then Exit;
+  if N > E.Chunk - E.Fill then N := E.Chunk - E.Fill;
+  Inc(E.Fill, N);
+end;
+
+procedure OrepEncPeek(var E: TOrepEnc; out Data: PByte; out Count: SizeUInt);
+var
+  Cnt: LongWord;
+begin
+  Data := nil;
+  Count := 0;
+  if (not E.Inited) or (E.Phase <> 3) or (E.LitRun > E.NMatch) then Exit;
+  if E.LitRun < E.NMatch then Cnt := E.Lit[E.LitRun]
+  else Cnt := E.BlkLen - E.LitBase;
+  if (E.DirectOut = 0) or (Cnt < E.LitOff + E.DirectOut) then Exit;
+  Data := SlotPtr(E.Cfg.Slots, E.Cfg.CShift, E.BlkPhys + E.LitBase + E.LitOff);
+  Count := Cnt - E.LitOff;
+end;
+
+procedure OrepEncSkip(var E: TOrepEnc; N: SizeUInt);
+var
+  Data: PByte;
+  Count: SizeUInt;
+begin
+  OrepEncPeek(E, Data, Count);
+  if N > Count then N := Count;
+  Inc(E.LitOff, N);
 end;
 
 { ---- decoder ------------------------------------------------------------- }
@@ -2404,6 +2755,7 @@ var
 begin
   Dst := nil; DstLen := 0;
   PP := P;
+  PP.DirectOut := 0;   { all of it goes to Dst }
   if PP.SizeHint = 0 then PP.SizeHint := SrcLen;
   if PP.SizeHint = 0 then PP.SizeHint := 1;
   Result := OrepEncInit(E, PP);

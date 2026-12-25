@@ -30,6 +30,7 @@ uses
 
 const
   BufSize = 1 shl 20;
+  DirectMin = 64 shl 10;   { an encode writes longer literal runs unbuffered }
 
 { CPUs online.  FPC 3.2.2 answers TThread.ProcessorCount = 1 on Linux (and
   may on other Unix), which left the -t default at one thread in 0.0.13. }
@@ -85,11 +86,11 @@ begin
   WriteLn(F, '  -l<n>      shortest match, >= 16, default 64 (32 for text)');
   WriteLn(F, '  -b<size>   block size, a power of two 64k..64m, default 4m');
   WriteLn(F, '  -a<n>      keep literals aligned to n (at most -l); default 0 = per block (1 text, 4 binary)');
-  WriteLn(F, '  -s<n>      anchor density 1..64, default 4 (higher: more short matches, slower)');
+  WriteLn(F, '  -s<n>      anchor density 1..64, default 4, and 8 from -l512 (higher: more short matches, slower)');
   WriteLn(F, '  -D<size>   leave matches nearer than this to the backend, default 0');
   WriteLn(F, '  -c<n>      candidates per anchor 1..4, default 4 (1: fastest)');
   WriteLn(F, '  -r<n>      leave matches over a run of one byte shorter than n to the backend, default 0');
-  WriteLn(F, '  -t<n>      encoder threads, default 2 (1 on one CPU); the output is the same with any n');
+  WriteLn(F, '  -t<n>      encoder threads, default 4 (fewer with fewer CPUs); the output is the same with any n');
   WriteLn(F, '  -y<us>     with -t: how long an idle thread spins before it sleeps, default 2000');
   WriteLn(F, '  -M<size>   decode: refuse streams that need more memory');
   WriteLn(F, '  --recompress  encode an input that already is an OREP stream');
@@ -345,8 +346,8 @@ var
   InName, OutName, A, Mode: string;
   I, R: Integer;
   Fin, Fout: TStream;
-  InBuf, OutBuf, NextIn, NextOut: PByte;
-  AvailIn, AvailOut: SizeUInt;
+  InBuf, OutBuf, NextIn, NextOut, Direct: PByte;
+  AvailIn, AvailOut, DirectN: SizeUInt;
   E: TOrepEnc;
   D: TOrepDec;
   InTotal, OutTotal: QWord;
@@ -363,6 +364,27 @@ begin
   if Fout <> nil then FreeAndNil(Fout);
   if (OutName <> '') and (OutName <> '-') then SysUtils.DeleteFile(OutName);
   Halt(1);
+end;
+
+{ read from Fin; an error is an exception, never an end of file (the RTL's
+  THandleStream.Read returns 0 for both, and the stream would then be
+  complete and valid, without the rest of the input) }
+function ReadIn(var Buf; N: SizeUInt): SizeUInt;
+var
+  R: LongInt;
+begin
+  if not (Fin is THandleStream) then Exit(Fin.Read(Buf, N));
+  R := FileRead(THandleStream(Fin).Handle, Buf, N);
+  if R < 0 then
+  begin
+{$IFDEF WINDOWS}
+    { the writer closed the pipe: that is its end }
+    if GetLastOSError = 109 then Exit(0);
+{$ENDIF}
+    raise EReadError.Create('cannot read ' + InName + ': ' +
+      SysErrorMessage(GetLastOSError));
+  end;
+  Result := R;
 end;
 
 procedure Progress;
@@ -420,7 +442,7 @@ begin
         'l': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.MinLen := V else Usage('bad value: ' + A);
         'b': if ParseSize(Copy(A, 3, 99), V) and (V <= OREP_MAX_CHUNK) then P.Chunk := V else Usage('bad value: ' + A);
         'a': if ParseSize(Copy(A, 3, 99), V) and (V <= 4096) then P.Align := V else Usage('bad value: ' + A);
-        's': if ParseSize(Copy(A, 3, 99), V) and (V <= 64) then P.Density := V else Usage('bad value: ' + A);
+        's': if ParseSize(Copy(A, 3, 99), V) and (V >= 1) and (V <= 64) then P.Density := V else Usage('bad value: ' + A);
         'D': if ParseSize(Copy(A, 3, 99), V) then P.MinDist := V else Usage('bad value: ' + A);
         'c': if ParseSize(Copy(A, 3, 99), V) and (V >= 1) and (V <= 4) then P.Cands := V else Usage('bad value: ' + A);
         'r': if ParseSize(Copy(A, 3, 99), V) and (V <= 65536) then P.RunKeep := V else Usage('bad value: ' + A);
@@ -453,9 +475,14 @@ begin
   end
   else if InName = '' then Usage('missing the input and output names')
   else if OutName = '' then Usage('missing the output name');
-  { 2 threads give most of the speed (silesia 2.3 s -> 1.4 s; 4 and 8: 1.3 s) }
+  { 4 threads give most of the speed (silesia -l64: 1.8 s with 1, 0.9 with 2,
+    0.7 with 4; 8 are no faster) }
   if not ThreadsSet then
-    if CpuCount >= 2 then P.Threads := 2 else P.Threads := 1;
+  begin
+    P.Threads := CpuCount;
+    if P.Threads > 4 then P.Threads := 4;
+    if P.Threads < 1 then P.Threads := 1;
+  end;
 
   if (not Verify) and (InName <> '-') and (OutName <> '-') and
     SameExistingFile(InName, OutName) then
@@ -480,11 +507,11 @@ begin
     stream is refused without --recompress }
   AvailIn := 0;
   try
-    AvailIn := Fin.Read(InBuf^, BufSize);
+    AvailIn := ReadIn(InBuf^, BufSize);
   except
     on Ex: Exception do
     begin
-      WriteLn(StdErr, 'orep: cannot read ', InName, ': ', Ex.Message);
+      WriteLn(StdErr, 'orep: ', Ex.Message);
       Halt(1);
     end;
   end;
@@ -505,6 +532,7 @@ begin
     end;
   T0 := GetTickCount64;
   LastProg := T0;
+  P.DirectOut := DirectMin;
   if Decode or Verify then R := OrepDecInit(D, MemLimit)
   else R := OrepEncInit(E, P);
   if R <> OREP_OK then Fail(OrepErrorText(R));
@@ -516,10 +544,24 @@ begin
     repeat
       if (AvailIn = 0) and not Eof and not First then
       begin
-        AvailIn := Fin.Read(InBuf^, BufSize);
-        NextIn := InBuf;
-        Inc(InTotal, AvailIn);
-        if AvailIn = 0 then Eof := True;
+        DirectN := 0;
+        if not (Decode or Verify) then OrepEncRoom(E, Direct, DirectN);
+        if DirectN > 0 then
+        begin
+          { straight into the encoder's window }
+          if DirectN > BufSize then DirectN := BufSize;
+          DirectN := ReadIn(Direct^, DirectN);
+          OrepEncFilled(E, DirectN);
+          Inc(InTotal, DirectN);
+          if DirectN = 0 then Eof := True;
+        end
+        else if Decode or Verify then
+        begin
+          AvailIn := ReadIn(InBuf^, BufSize);
+          NextIn := InBuf;
+          Inc(InTotal, AvailIn);
+          if AvailIn = 0 then Eof := True;
+        end;
       end;
       First := False;
       NextOut := OutBuf;
@@ -533,6 +575,17 @@ begin
       if (Fout <> nil) and (BufSize - AvailOut > 0) then
         Fout.WriteBuffer(OutBuf^, BufSize - AvailOut);
       Inc(OutTotal, BufSize - AvailOut);
+      if not (Decode or Verify) then
+      begin
+        { a long literal run goes straight from the window }
+        OrepEncPeek(E, Direct, DirectN);
+        if DirectN > 0 then
+        begin
+          Fout.WriteBuffer(Direct^, DirectN);
+          OrepEncSkip(E, DirectN);
+          Inc(OutTotal, DirectN);
+        end;
+      end;
       if (R = OREP_OK) and (Decode or Verify) and Eof and (AvailIn = 0) and
         (AvailOut = BufSize) then R := OREP_E_DATA; { truncated }
       if (Verbose >= 2) and (GetTickCount64 - LastProg >= 500) then
@@ -542,7 +595,7 @@ begin
       end;
     until R <> OREP_OK;
     if (R = OREP_END) and (Decode or Verify) and ((AvailIn > 0) or
-      (Fin.Read(InBuf^, 1) > 0)) then R := OREP_E_DATA; { trailing bytes }
+      (ReadIn(InBuf^, 1) > 0)) then R := OREP_E_DATA; { trailing bytes }
   except
     on Ex: Exception do
       Fail(Ex.Message);

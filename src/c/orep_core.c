@@ -369,6 +369,128 @@ uint32_t orep_probe(orep_cfg *c, uint64_t cabs, const uint32_t *apos,
   return nc;
 }
 
+/* ---- the probe in shards ------------------------------------------------
+
+   With helpers the table is split in 1 << lg shards by bucket, and each
+   shard is probed by one thread at a time, its segments in order.  A
+   bucket sees the same steps in the same order, so the table and the
+   candidates are those of orep_probe.  Per segment:
+
+     orep_split   (any thread, after orep_anchors) the anchors of each
+                  shard, in order, one shard after the other, and the
+                  forced anchors as a bitmap;
+     orep_probes  one shard: the anchors with a candidate, packed at the
+                  start of the shard's part of ord, and their candidates in
+                  the same place of cand4 (threads share no cache line
+                  but the ones at the borders);
+     orep_merge   (before orep_vselect) the list of orep_probe. */
+
+#define OREP_NONE 0xFFFFFFFFu
+
+/* off[0 .. 1 << lg] = where each shard starts in ord */
+void orep_split(const orep_cfg *c, const uint32_t *apos, const uint32_t *aidx,
+                uint32_t na, uint32_t lg, uint32_t *ord, uint32_t *off,
+                uint64_t *bits) {
+  const uint32_t ns = 1u << lg, mg = c->maxgap;
+  /* ((ns << 32) - 1) / nbuck in 32-bit steps (a 64-bit division is a
+     library call on 32-bit CPUs); right for lg <= 2 and nbuck <= 2^30 */
+  const uint32_t q0 = UINT32_MAX / c->nbuck, r0 = UINT32_MAX % c->nbuck;
+  const uint64_t inv = ns * q0 + (ns * r0 + ns - 1u) / c->nbuck;
+  uint32_t cnt[8], i, s, prev = na ? apos[0] & ~(OREP_SUB - 1u) : 0;
+  for (s = 0; s < 8; s++) cnt[s] = 0;
+  if (lg == 0) {
+    off[0] = 0;
+    off[1] = na;
+    for (i = 0; i < na; i++) ord[i] = i;
+  } else if (lg == 1) {
+    /* the common case, without counters in memory: shard 1 starts at the
+       first bucket with bucket * inv >= 2^32 (inv > 1) */
+    const uint32_t lim = UINT32_MAX / (uint32_t)inv + 1u;   /* no 64-bit division */
+    uint32_t n0 = 0, p0 = 0, p1;
+    for (i = 0; i < na; i++) n0 += aidx[i] < lim;
+    off[0] = 0;
+    off[1] = p1 = n0;
+    off[2] = na;
+    for (i = 0; i < na; i++) {
+      const uint32_t hi = aidx[i] >= lim;
+      ord[hi ? p1 : p0] = i;
+      p1 += hi;
+      p0 += 1u - hi;
+    }
+  } else {
+    for (i = 0; i < na; i++) cnt[(aidx[i] * inv) >> 32]++;
+    off[0] = 0;
+    for (s = 0; s < ns; s++) {
+      off[s + 1] = off[s] + cnt[s];
+      cnt[s] = off[s];
+    }
+    for (i = 0; i < na; i++) ord[cnt[(aidx[i] * inv) >> 32]++] = i;
+  }
+  for (i = 0; i < na; i += 64) {
+    uint32_t k, e = na - i < 64u ? na - i : 64u;
+    uint64_t m = 0;
+    for (k = 0; k < e; k++) {
+      m |= (uint64_t)(apos[i + k] - prev == mg) << k;
+      prev = apos[i + k];
+    }
+    bits[i >> 6] = c->plim ? m : 0;
+  }
+}
+
+/* the shard ord[0..n) with its candidates in cand4[0..4n); returns how many
+   anchors have one */
+uint32_t orep_probes(orep_cfg *c, uint64_t cabs, const uint32_t *apos,
+                     const uint32_t *aidx, const uint32_t *atag,
+                     uint32_t *ord, uint32_t n, uint32_t *cand4) {
+  uint64_t *table = c->table;
+  uint32_t k, h = 0;
+  for (k = 0; k < n && k < OREP_PF; k++) pf(table + 4u * aidx[ord[k]]);
+  for (k = 0; k < n; k++) {
+    const uint32_t i = ord[k];
+    if (k + OREP_PF < n) pf(table + 4u * aidx[ord[k + OREP_PF]]);
+    ord[h] = i;
+    h += probe1(c, cabs, apos[i], table + 4u * aidx[i], atag[i],
+                cand4 + 4u * h);
+  }
+  return h;
+}
+
+/* the list for orep_vselect into clist, from the shards' ord[off[s] ..
+   off[s] + cnt[s]) and the forced anchors; cmap[i] = the place of anchor
+   i's candidates in cand4, OREP_NONE = none.  clist and cmap may be the
+   aidx and atag of the segment.  Returns the count. */
+uint32_t orep_merge(const uint32_t *ord, const uint32_t *off,
+                    const uint32_t *cnt, uint32_t na, uint32_t lg,
+                    const uint64_t *bits, uint64_t *hits, uint32_t *clist,
+                    uint32_t *cmap) {
+  const uint32_t nw = (na + 63u) >> 6;
+  uint32_t s, k, w, nc = 0;
+  for (w = 0; w < nw; w++) {
+    uint64_t m = bits[w];
+    hits[w] = m;
+    while (m) {
+      cmap[64u * w + ctz64(m)] = OREP_NONE;
+      m &= m - 1u;
+    }
+  }
+  for (s = 0; s < 1u << lg; s++)
+    for (k = off[s]; k < off[s] + cnt[s]; k++) {
+      const uint32_t i = ord[k];
+      hits[i >> 6] |= UINT64_C(1) << (i & 63u);
+      cmap[i] = k;
+    }
+  for (w = 0; w < nw; w++) {
+    uint64_t m = hits[w];
+    const uint64_t f = bits[w];
+    while (m) {
+      const uint32_t b = ctz64(m);
+      clist[nc++] = (64u * w + b) | ((f >> b) & 1u ? OREP_FORCED : 0u);
+      m &= m - 1u;
+    }
+  }
+  return nc;
+}
+
 static uint64_t srcpos(const orep_cfg *c, uint64_t dp, uint64_t d) {
   return dp >= d ? dp - d : dp + c->ring_size - d;
 }
@@ -486,14 +608,22 @@ static uint32_t period(const orep_cfg *c, uint64_t cphys, uint32_t a,
    a match already chosen is skipped before it is verified.  A forced
    anchor does not follow the content: in a run or a short period the
    table can only offer a multiple of maxgap, or nothing, so the period of
-   its gram (up to plim) is tried first, and wins a tie.  Returns 0, or -1
-   when mcap is too small. */
+   its gram (up to plim) is tried first, and wins a tie.  cmap is the one
+   of orep_merge, or NULL when anchor i's candidates are at cand4 + 4i.
+   Returns 0, or -1 when mcap is too small. */
+static const uint32_t *c4of(const uint32_t *cand4, const uint32_t *cmap,
+                            uint32_t j) {
+  static const uint32_t none[4] = {0, 0, 0, 0};
+  if (!cmap) return cand4 + 4u * j;
+  return cmap[j] == OREP_NONE ? none : cand4 + 4u * cmap[j];
+}
+
 int32_t orep_vselect(const orep_cfg *c, uint64_t cabs, uint64_t cphys,
                      uint32_t clen, const uint32_t *apos,
                      const uint32_t *cand4, const uint32_t *clist,
                      uint32_t nc, uint64_t cap64, uint32_t *litstart,
                      uint32_t *nm, uint32_t *lit, uint32_t *len,
-                     uint64_t *dist, uint64_t mcap64) {
+                     uint64_t *dist, uint64_t mcap64, const uint32_t *cmap) {
   /* cap and mcap come as 64-bit: they are arguments 9 and 15, passed on
      the stack, and FPC on big-endian ppc64 puts a 32-bit one in the other
      half of its doubleword from where gcc reads it */
@@ -504,15 +634,16 @@ int32_t orep_vselect(const orep_cfg *c, uint64_t cabs, uint64_t cphys,
   uint32_t i, ls = *litstart, k = *nm, d, f, b;
   for (i = 0; i < nc && i < OREP_PF2; i++) {
     const uint32_t j = clist[i] & ~OREP_FORCED;
-    if (apos[j] >= ls) pfcand(c, cphys, apos[j], cand4 + 4u * j);
+    if (apos[j] >= ls) pfcand(c, cphys, apos[j], c4of(cand4, cmap, j));
   }
   for (i = 0; i < nc; i++) {
     const uint32_t j = clist[i] & ~OREP_FORCED, a = apos[j];
-    const uint32_t *c4 = cand4 + 4u * j;
+    const uint32_t *c4 = c4of(cand4, cmap, j);
     uint32_t p;
     if (i + OREP_PF2 < nc) {
       const uint32_t jn = clist[i + OREP_PF2] & ~OREP_FORCED;
-      if (apos[jn] >= ls) pfcand(c, cphys, apos[jn], cand4 + 4u * jn);
+      if (apos[jn] >= ls)
+        pfcand(c, cphys, apos[jn], c4of(cand4, cmap, jn));
     }
     if (a < ls) continue;
     if ((clist[i] & OREP_FORCED) && (p = period(c, cphys, a, plim)) != 0) {

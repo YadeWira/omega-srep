@@ -1026,7 +1026,7 @@ begin
   OrepParamsDefault(P); P.MinLen := 16; P.Align := 32; Bad(P, 'align > minlen');
   OrepParamsDefault(P); P.Threads := 257; Bad(P, 'threads 257');
   OrepParamsDefault(P); P.Cands := 0; Bad(P, 'cands 0');
-  OrepParamsDefault(P); P.Density := 0; Bad(P, 'density 0');
+  OrepParamsDefault(P); P.Density := 65; Bad(P, 'density 65');
   { the limits themselves are accepted }
   OrepParamsDefault(P); P.Window := 1; P.Chunk := K64; P.MinLen := 16;
   Check(OrepEncInit(E, P) = OREP_OK, 'window 1 rejected');

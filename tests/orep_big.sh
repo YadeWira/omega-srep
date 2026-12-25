@@ -189,6 +189,13 @@ if [ -n "$OREP32" ]; then
   clean_or_ok e "$ENC_A"
   roundtrip f "$OREP32" "$OREP32" -w2040m -l512 -t4
   clean_or_ok f "$ENC_C"
+  # g: a table that a 32-bit program cannot address (32 x buckets >= 4 GiB)
+  for t in 1 4; do
+    head -c 30000000 "$OREP" | "$OREP32" -q -t$t -l16 -w1400m - - >"$WORK/g.out" 2>"$WORK/g.err"
+    r=$?
+    [ $r = 1 ] && grep -qi memory "$WORK/g.err" || bad "g -t$t: exit $r, $(head -c 200 "$WORK/g.err")"
+  done
+  rm -f "$WORK/g.out" "$WORK/g.err"
 fi
 
 if [ $fail = 0 ]; then echo "orep_big: all passed (SIZE=$SIZE SEED=$SEED)"; else echo "orep_big: FAILED"; fi

@@ -139,6 +139,62 @@ solapadas, varios chunks, ventana del tamaño del chunk, alineación 1 y 4,
 `tests/orep.sh` los decodifica con los dos builds y con el oráculo; su
 sha256 no puede cambiar.
 
+## 0.0.15: más rápido que REP con 4 hilos (2026-12-25)
+
+Mismo formato 4: 0.0.14 lee estos streams. Los bytes de la salida cambian
+con `-l512` o más y con `-l16`…`-l32` (densidad y tabla, abajo).
+
+- **Sonda en dos franjas.** Con 3 hilos o más, la tabla se reparte en dos
+  mitades por número de bucket y dos hilos la recorren a la vez, cada uno
+  en orden de segmento dentro de la suya: la tabla termina igual que con un
+  hilo. `orep_split` reparte las anclas, `orep_probes` recorre una franja y
+  `orep_merge` junta los candidatos. Con 2 hilos, una sola (dos franjas
+  eran más lentas).
+- **CRC del bloque** en un hilo de la búsqueda, no en el del que llama.
+- **Sin copias en el CLI.** `OrepEncRoom` / `OrepEncFilled` leen la entrada
+  directo en el ring, y con `P.DirectOut` > 0 `OrepEncPeek` / `OrepEncSkip`
+  dan los tramos largos de literales sin copiarlos.
+- **Tabla pedida al sistema** (`mmap` / `VirtualAlloc`), que ya viene en
+  cero. Se toca una vez por página grande antes de la primera búsqueda: si
+  lo primero es una lectura, Linux da páginas de 4 KiB y la sonda es ~10 %
+  más lenta.
+- **Densidad automática** (`Density` = 0, por defecto): 8 con `-l512` o más
+  y 4 si no. Con 4, `-l512` perdía coincidencias apenas más largas que el
+  mínimo (redis: +0,24 % contra REP con lzma máximo; ahora +0,05 %).
+- **Tabla de 3/4** cuando hay un ancla cada 4 bytes o menos (`-l32`): de
+  314 a 265 MB con `-w96m` (REP: 277), hasta 0,1 % más grande con lzma.
+- **`-t` por defecto 4** (o las CPU que haya, si son menos).
+
+Descartado: dejarle al compresor de atrás los matches cortos que alcanza
+solo (como `--for` de OSREP). Con lzma rápido webkit mejoraba 0,3 %, pero
+los otros siete conjuntos medidos perdían, hasta un 7 % (redis), contra `-l32` normal.
+
+Pared, mejor de 5, `-w96m`, Xeon con carga ~12 (segundos):
+
+| | REP | 0.0.14 `-t4` | 0.0.15 (`-t4`) |
+|---|---:|---:|---:|
+| webkit `-l512` / `-l64` / `-l32` | 0,33 / 1,06 / 1,73 | 0,32 / 0,65 / 1,41 | 0,31 / 0,50 / 1,17 |
+| silesia `-l512` / `-l64` / `-l32` | 0,37 / 1,08 / 1,63 | 0,37 / 0,83 / 1,49 | 0,35 / 0,75 / 1,24 |
+| zpaqstd (7 versiones) `-l512` / `-l64` / `-l32` | 0,41 / 0,64 / 0,89 | 0,28 / 1,17 / 2,05 | 0,24 / 0,67 / 1,13 |
+
+REP sigue siendo más rápido en zpaqstd con `-l32` (casi todo es repetido y
+OREP mira también las anclas de dentro de los matches; su salida es 16 %
+más chica). Decodificar cuesta lo mismo que en 0.0.14.
+
+Tamaño final, el mejor `-l` de cada uno, 21 conjuntos: con lzma de `-m4`,
+OREP −0,34 % en total y a lo sumo +0,08 % (webkit); con lzma máximo,
+−0,23 % y a lo sumo +0,07 %.
+
+Fallos arreglados (los encontró una revisión independiente):
+
+- El CLI tomaba un **error de lectura** de la entrada como su fin: dejaba un
+  stream válido con la entrada a medias y salía con 0. Ahora es un error.
+- En 32 bits, una tabla de 4 GiB o más (`-l16 -w1400m`) se reservaba mucho
+  más chica y fallaba con una violación de acceso; ahora es falta de memoria.
+- Faltaba una barrera al terminar los workers: en ARM64, `OrepEncEnd` podía,
+  en teoría, no volver. No se vio nunca en una máquina real.
+- `OrepEncMemory` se quedaba corta por unos KB.
+
 ## 0.0.13: un CLI más seguro, `-i`, `--verify`, `-v2`, 2 hilos (2026-12-11)
 
 Solo cambia el CLI; el formato 4, la unidad y el núcleo C son los mismos,
@@ -348,7 +404,8 @@ tanto. **El stream es el mismo con cualquier número de hilos** (lo verifica
 hilo no se puede crear, sigue con los que tiene; sin thread manager
 (programa Unix sin `cthreads`) usa solo el hilo del que llama.
 
-La búsqueda de un bloque va por segmentos de 64 KiB, y cada segmento pasa
+(Desde 0.0.15 la sonda va en dos franjas y hay una tarea más, el CRC; ver
+arriba.) La búsqueda de un bloque va por segmentos de 64 KiB, y cada segmento pasa
 por tres etapas:
 
 1. **Anclas**, en paralelo. Son locales al segmento (el gear hash y la
