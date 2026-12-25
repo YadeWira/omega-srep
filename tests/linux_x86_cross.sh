@@ -38,4 +38,17 @@ done
 "$BIN" -m6 "$BIG" "$TMP/big.osr" || fail "-m6 over 4 GiB"
 "$BIN" -d "$TMP/big.osr" - | cmp - "$BIG" || fail "-m6 over 4 GiB: round trip"
 rm -f "$BIG" "$TMP/big.osr"
+# an index of 4 GiB or more: up to 1.1.0 it got a part of its memory (an access
+# violation).  The input is a hole: it is refused before it is read.
+truncate -s 9G "$TMP/hole"
+for o in "-m6 -l32" "-m6 -l64" "-m7 -l64" "-m6 --for=xz -l64"; do
+  rc=0
+  # shellcheck disable=SC2086
+  timeout 60 "$BIN" $o "$TMP/hole" "$TMP/hole.osr" 2> "$TMP/err" || rc=$?
+  [ "$rc" = 3 ] || fail "$o, 9 GiB: exit $rc, expected 3"
+  grep -q "the index of this input takes .* 64-bit program" "$TMP/err" ||
+    fail "$o, 9 GiB: $(cat "$TMP/err")"
+  [ ! -e "$TMP/hole.osr" ] || fail "$o, 9 GiB: left an output"
+done
+rm -f "$TMP/hole"
 echo "linux x86: all checks passed"

@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 1.1.0. The library
+**Normative.** This describes the command line of OSREP 1.1.1. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -276,6 +276,11 @@ Memory grows with the input: about 840 MB for 373 MB of input with `--for=xz`,
   wrote a wrong archive, with exit code 0, from 2 GiB of input on; 32-bit
   programs up to 0.1.2, from 4 GiB on. A 32-bit program now refuses an input
   of 2 GiB or more with these methods (exit 3).
+- **`-m6` and `-m7` keep an index in memory** that grows with the input and with
+  a shorter `-l`. A 32-bit program refuses (exit 3) one of 4 GiB or more: inputs
+  over 4 GiB with `-l32`, 8 GiB with `-l64`, 16 GiB with `-l128`, 64 GiB with
+  `-l512`; on 32-bit Windows, with 2 GB in all, it runs out before. Up to 1.1.0
+  it stopped with an access violation.
 - **`--verify` does not rebuild the data**: `-d` can still refuse an archive
   that it accepts.
 - **`-l`, `-c` and `-a`** go up to 2147483647; more is error 2.

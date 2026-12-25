@@ -1310,7 +1310,7 @@ function LrFindMatches(InStream: TStream; InSize: QWord; MinLen, Win,
   Step: LongWord; const Opt: TEncoderOptions;
   Threads: LongInt): TLrMatchArray;
 var
-  Entries: QWord;
+  Entries, TableLen, FilterLen: QWord;
   TBits, FBits: LongWord;
   Progress: PQWord;
   Table: array of LongWord;
@@ -1325,7 +1325,16 @@ var
   Pool: array of TLrWorker;
   Started: array[0..1] of SizeInt;
   Phase: Integer;
+{$endif}
 
+  function IndexError(const Why: string): string;
+  begin
+    Result := Format('-m%d: the index of this input takes %d MB of memory, %s',
+      [Opt.Method, (TableLen * SizeOf(LongWord) + FilterLen) div 1000000,
+       Why]);
+  end;
+
+{$ifndef OSREP_NO_NATIVE}
   { the pieces K.. into set S, then runs them (on threads if more than one) }
   procedure StartSet(S: Integer; K: QWord);
   var
@@ -1439,6 +1448,7 @@ var
   T, S: Integer;
   J: SizeInt;
 {$else}
+var
   All: TBytes;
   Ex: TLrExtra;
 {$endif}
@@ -1466,13 +1476,39 @@ begin
   { native buckets: 6 u32 (16-bit tags, osrep_lr.c); the reference keeps
     two u32 per entry }
 {$ifndef OSREP_NO_NATIVE}
-  SetLength(Table, MemLen((QWord(1) shl TBits) * 6));
+  TableLen := (QWord(1) shl TBits) * 6;
 {$else}
-  SetLength(Table, MemLen((QWord(1) shl TBits) * 8));
+  TableLen := (QWord(1) shl TBits) * 8;
 {$endif}
-  FillChar(Table[0], Length(Table) * SizeOf(LongWord), 0);
-  SetLength(Filter, MemLen((QWord(1) shl FBits) div 8));
-  FillChar(Filter[0], Length(Filter), 0);
+  FilterLen := (QWord(1) shl FBits) div 8;
+  { SetLength multiplies in SizeInt: in a 32-bit program a table of 4 GiB or
+    more would get a part of its memory, without an error (up to 1.1.0, an
+    access violation) }
+{$ifdef CPU32}
+  if TableLen * SizeOf(LongWord) + FilterLen > QWord(High(LongWord)) then
+    raise EOutOfMemory.Create(IndexError('more than a 32-bit program can ' +
+      'have; use a longer -l or the 64-bit program'));
+{$endif}
+  try
+    { SetLength clears them }
+    SetLength(Table, MemLen(TableLen));
+    SetLength(Filter, MemLen(FilterLen));
+  except
+    on EOutOfMemory do
+      raise EOutOfMemory.Create(IndexError('which could not be allocated; ' +
+        {$ifdef CPU32}'use a longer -l or the 64-bit program'
+        {$else}'a longer -l needs less'{$endif}));
+  end;
+{$ifdef CPU32}
+  { but from 2 GiB on its count is negative and it clears nothing }
+  if TableLen * SizeOf(LongWord) > QWord(High(SizeInt)) then
+  begin
+    FillChar(Table[0], High(SizeInt), 0);
+    FillChar(Table[High(SizeInt) div SizeOf(LongWord)],
+      SizeInt(TableLen * SizeOf(LongWord) - High(SizeInt) div
+      SizeOf(LongWord) * SizeOf(LongWord)), 0);
+  end;
+{$endif}
   Coll.Stream := InStream;
   Coll.Matches := nil;
   Coll.Count := 0;
