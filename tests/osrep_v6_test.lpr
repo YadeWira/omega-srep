@@ -72,6 +72,18 @@ begin
     Result := nil;
 end;
 
+function StreamDecode(A, B: TStream; Len, MaxMem: QWord): LongInt;
+begin
+  Result := OsrepV6DecodeStream(A, B, Len, MaxMem);
+end;
+
+function StreamSize(A: TStream; out Len: QWord): LongInt;
+begin
+  Result := OsrepV6OrigSizeStream(A, Len);
+end;
+
+{$i osrep_stream_check.inc}
+
 function Decode(const S: TBytes; out R: LongInt): TBytes;
 var
   Orig: QWord;
@@ -87,6 +99,7 @@ begin
   end;
   SetLength(Result, Orig);
   R := OsrepV6Decode(PByte(S), Length(S), PByte(Result), Orig);
+  StreamCheck(S, Result, Orig, R);
 end;
 
 function Same(const A, B: TBytes): Boolean;
@@ -204,6 +217,7 @@ var
   end;
 
 begin
+  NoStreamCheck := True;
   Src := MakeInput(2, 5000000, 77);
   for M := 0 to 5 do
   begin
@@ -261,6 +275,22 @@ begin
     D := Decode(S, R);
     Ok := Ok and (R = OSREP_M6_OK) and Same(D, Input);
   end;
+end;
+
+procedure StreamTest;
+var
+  P: TOsrepV6Params;
+  S, D: TBytes;
+  R: LongInt;
+begin
+  { the second half repeats the first: -dup reads it back }
+  D := MakeInput(3, 900000, 5);
+  SetLength(D, 1800000);
+  Move(D[0], D[900000], 900000);
+  OsrepV6ParamsDefault(P, 1);
+  P.BlockSize := 1 shl 16;
+  S := Encode(D, P, R);
+  StreamErrors(S, D, '-m1');
 end;
 
 procedure SelfTest;
@@ -433,6 +463,7 @@ begin
     W[I].Free;
   end;
 
+  StreamTest;
   HookTest;
 end;
 
@@ -464,6 +495,8 @@ begin
     if R = OSREP_M6_OK then
       SaveFile(ParamStr(3), S);
   end
+  else if (ParamCount = 3) and (ParamStr(1) = 'decs') then
+    DecodeFiles(ParamStr(2), ParamStr(3))
   else if (ParamCount = 3) and (ParamStr(1) = 'dec') then
   begin
     S := Decode(LoadFile(ParamStr(2)), R);

@@ -93,6 +93,18 @@ begin
     Result := nil;
 end;
 
+function StreamDecode(A, B: TStream; Len, MaxMem: QWord): LongInt;
+begin
+  Result := OsrepM6DecodeStream(A, B, Len, MaxMem);
+end;
+
+function StreamSize(A: TStream; out Len: QWord): LongInt;
+begin
+  Result := OsrepM6OrigSizeStream(A, Len);
+end;
+
+{$i osrep_stream_check.inc}
+
 function Decode(const S: TBytes; out R: LongInt): TBytes;
 var
   Orig: QWord;
@@ -112,6 +124,7 @@ begin
     R := OsrepM6Decode(BytesPtr(S), Length(S), PByte(@R), 0)
   else
     R := OsrepM6Decode(BytesPtr(S), Length(S), @Result[0], Orig);
+  StreamCheck(S, Result, Orig, R);
 end;
 
 function Same(const A, B: TBytes): Boolean;
@@ -316,6 +329,7 @@ var
   end;
 
 begin
+  NoStreamCheck := True;
   Src := MakeInput(3, 6000000, 91);
   for Th := 1 to 4 do
   begin
@@ -449,6 +463,21 @@ begin
   T[3] := Ord('9');
   Check((OsrepM6DecMemOf(@T[0], Length(T), Mem) = OSREP_M6_E_VERSION) and
     (Pos('v6', OsrepM6LastError) = 0), 'v9: ' + OsrepM6LastError);
+end;
+
+procedure StreamTest;
+var
+  P: TOsrepM6Params;
+  S, D: TBytes;
+  R: LongInt;
+begin
+  D := MakeInput(3, 900000, 5);
+  SetLength(D, 1800000);
+  Move(D[0], D[900000], 900000);
+  OsrepM6ParamsDefault(P);
+  P.BlockSize := 1 shl 16;
+  S := Encode(D, P, R);
+  StreamErrors(S, D, '-m6');
 end;
 
 procedure SelfTest;
@@ -625,6 +654,7 @@ begin
   Check(OsrepM6Check(P) = OSREP_M6_E_ARG, 'threads: -1 rejected');
 
   FalseHeaders;
+  StreamTest;
   HookTest;
 
 {$ifndef OSREP_NO_THREADS}   { the test's own threads crash there too }
@@ -701,6 +731,8 @@ begin
     if Near then
       WriteLn(OsrepM7EncMem(Length(Src), P));
   end
+  else if (ParamCount = 3) and (ParamStr(1) = 'decs') then
+    DecodeFiles(ParamStr(2), ParamStr(3))
   else if (ParamCount = 3) and (ParamStr(1) = 'dec') then
   begin
     S := LoadFile(ParamStr(2));

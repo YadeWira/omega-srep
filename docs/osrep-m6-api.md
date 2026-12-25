@@ -110,10 +110,38 @@ R := OsrepV6Decode(Stream, StreamLen, Out, Orig);
   que probamos, el stream ocupa el 99 % de la cota.
 - `OsrepV6*` lee solo v6 y `OsrepM6*` solo v7 y v8. Con un stream de la otra
   dan `OSREP_M6_E_VERSION`, así que se puede probar una y después la otra.
-- No usa archivos. Con `-dup`, descomprimir guarda en memoria, además de la
+- En memoria no usa archivos. Con `-dup`, descomprimir guarda en memoria, además de la
   salida, los datos sin duplicados; comprimir, solo la lista de trozos.
 - Progreso y cancelación, igual que abajo, en 1 pasada. Mientras `-dup` busca
   los trozos solo se consulta la cancelación.
+
+## De archivo a archivo (1.2.0)
+
+Para descomprimir sin tener el stream ni la salida en memoria, de un `TStream`
+a otro:
+
+```pascal
+R := OsrepM6OrigSizeStream(Src, Orig);              { no mueve la posición de Src }
+R := OsrepM6DecodeStream(Src, Dst, Orig, MaxMem);   { MaxMem = 0: sin límite }
+```
+
+`OsrepV6OrigSizeStream` y `OsrepV6DecodeStream` son iguales, para v6.
+
+- El stream va de la posición de `Src` a su final. La salida se escribe desde la
+  posición de `Dst`, que al terminar queda después del último byte.
+- **`Dst` tiene que poder leerse y moverse** (`fmCreate` sirve): en lugar de
+  guardar en memoria lo que se repite, el decoder lo relee de ahí. No crea
+  archivos temporales, tampoco con `-dup`.
+- Memoria: con v7 y v8, un bloque, sus diferencias y 9 MiB; con v6, unos dos
+  bloques, 9 MiB y, con `-dup`, la lista de trozos. Un programa de 32 bits con
+  2,6 GB midió 18 MB con `-m6`, 49 con `-m7` y 30 con `-m1`.
+- `MaxMem` da `OSREP_M6_E_MEM` si no alcanza. Con v7 y v8, antes de escribir
+  nada; con v6 puede ser a mitad de la salida.
+- **`OSREP_M6_E_IO` = 8** (nuevo): falló la lectura o la escritura de un
+  `TStream`, por ejemplo con el disco lleno. No es un stream dañado.
+- `Orig` se comprueba igual que en memoria (`OSREP_M6_E_DST`), y valen el
+  progreso, la cancelación y los demás códigos.
+- Si falla, `Dst` puede tener parte de la salida.
 
 ## Progreso y cancelación (0.2.1)
 
@@ -203,12 +231,16 @@ Los conteos son los de 0.0.16 (2026-11-26); 0.1.1 sumó pruebas de `Threads`.
   - el API y el CLI escriben los mismos bytes (7 corpus × 4 juegos de
     parámetros, nativo y referencia) y cada uno decodifica los del otro;
   - un stream v6 se rechaza.
-- `tests/osrep_v6.sh`: lo mismo para `osrep_v6`: 65.914 checks, el peor caso
+- `tests/osrep_v6.sh`: lo mismo para `osrep_v6`: 78.769 checks, el peor caso
   de la cota, cancelación en cada fase, los mismos bytes que el CLI con 8
   juegos de opciones y los archivos de muestra de v6.
 - `tests/fuzz_v7.sh`: el decoder en su lugar del API corre junto a
   `osrep -d` en cada caso mutado; tienen que dar el mismo veredicto y, si
   aceptan, los mismos bytes (4.000 casos, build con chequeos de rango).
+- De archivo a archivo: en las dos suites, los streams válidos y uno de cada
+  cuatro dañados se descomprimen también con `*DecodeStream`; tiene que dar el
+  mismo código y los mismos bytes que en memoria. Además, errores de lectura y
+  de escritura en 120 puntos (`tests/osrep_stream_check.inc`).
 - `tests/osrep_m6_big.sh <dir> [6656m]` (aparte; minutos y ~3× el tamaño en
   disco): 6,5 GiB de `tests/orep_bigsrc.c` por archivos mapeados en memoria,
   ida y vuelta, el mismo stream que el CLI y el CLI lo decodifica.

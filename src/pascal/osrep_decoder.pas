@@ -804,6 +804,7 @@ var
   SkipPos, ValPos, PatW: SizeInt;
   NextStep: Int64;
   BlockEnds: array of QWord;
+  Back: TOsrepReadBack;
 
   { the decode below, without the data: the most bytes it holds at once
     (pages kept for later matches, the block, the page and bucket arrays) }
@@ -937,6 +938,9 @@ var
 
 begin
   Data := nil;
+  Back := nil;
+  if (Target = nil) and (OutStream is TOsrepReadBack) then
+    Back := TOsrepReadBack(OutStream);
   { Before any allocation sized by the header's original_size: the block
     headers must add up to it and fit in the block area, and the literals
     and matches must cover it exactly, so a forged size cannot make the
@@ -1001,8 +1005,9 @@ begin
   if NPagesQ > QWord(High(SizeInt) div 16) then
     DataError('original size does not fit in memory');
   NPages := SizeInt(NPagesQ);
-  { in place (Target): every source is already in Target, no pages }
-  if Target <> nil then
+  { in place (Target): every source is already in Target, no pages; Back
+    reads them from the output }
+  if (Target <> nil) or (Back <> nil) then
     NPages := 0;
   SetLength(PageRel, NPages);
   SetLength(PagePtr, NPages);
@@ -1012,7 +1017,7 @@ begin
     PagePtr[Pg] := nil;
   end;
   It := nil;
-  if Target = nil then
+  if (Target = nil) and (Back = nil) then
     It := TV7Matches.Create(FStream, FColStart, FMatchCount,
       FHeader.OriginalSize);
   try
@@ -1043,7 +1048,7 @@ begin
   if Gran < PageSize then
     Gran := PageSize;
   NBuckets := SizeInt(FHeader.OriginalSize div Gran) + 1;
-  if Target <> nil then
+  if (Target <> nil) or (Back <> nil) then
     NBuckets := 0;
   SetLength(BucketHead, NBuckets);
   SetLength(PageNext, NPages);
@@ -1057,7 +1062,9 @@ begin
       BucketHead[J] := Pg;
     end;
   FreeBucket := 0;
-  if (FMemLimit > 0) and (Target = nil) then
+  if Back <> nil then
+    CheckMem(MaxOrig + MaxPat + TOsrepReadBack.MemoryUse + (1 shl 20))
+  else if (FMemLimit > 0) and (Target = nil) then
     CheckMem(V7PeakMemory);
 
   Lit := TV7Column.Create(FStream, 0, 0);
@@ -1169,6 +1176,17 @@ begin
             Inc(DstOff, Chunk);
             Dec(L, Chunk);
           end;
+          { or in the output }
+          if (Back <> nil) and (L > 0) and (SrcAbs < BlockStart) then
+          begin
+            Chunk := L;
+            if QWord(Chunk) > BlockStart - SrcAbs then
+              Chunk := SizeInt(BlockStart - SrcAbs);
+            Back.ReadBack(SrcAbs, @BlkP[DstOff], Chunk);
+            Inc(SrcAbs, QWord(Chunk));
+            Inc(DstOff, Chunk);
+            Dec(L, Chunk);
+          end;
           { the part of the source before this block comes from the pages }
           while (L > 0) and (SrcAbs < BlockStart) do
           begin
@@ -1245,7 +1263,7 @@ begin
       end;
 
       { store the pages of this block that a later block still needs }
-      if (BH.OrigSize > 0) and (Target = nil) then
+      if (BH.OrigSize > 0) and (NPages > 0) then
       begin
         PgA := SizeInt(BlockStart shr PageShift);
         PgB := SizeInt((BlockEnd - 1) shr PageShift);
@@ -1535,6 +1553,115 @@ begin
     DataError('dup unique chunk count mismatch');
   if OutPos <> Total then
     DataError('dup output is shorter than its meta');
+end;
+
+type
+  { Takes the body of a -dup archive in order and writes the original: a
+    unique chunk as it comes, a repeated one from what is already written.
+    AMeta has passed DupOutputSize. }
+  TDupOutput = class(TStream)
+  private
+    FOut: TOsrepReadBack;
+    FMeta, FBuf: TBytes;
+    FPos: SizeInt;
+    FChunks, FOutPos: QWord;
+    FLeft: LongWord;               { of the unique chunk being written }
+    FOff: array of QWord;
+    FLen: array of LongWord;
+    FCount: SizeInt;
+    procedure Next;
+  public
+    constructor Create(AOut: TOsrepReadBack; const AMeta: TBytes);
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    procedure Finish;
+  end;
+
+constructor TDupOutput.Create(AOut: TOsrepReadBack; const AMeta: TBytes);
+var
+  N: SizeInt;
+begin
+  inherited Create;
+  FOut := AOut;
+  FMeta := AMeta;
+  FChunks := GetU64LE(FMeta, 8);
+  N := MemLen(GetU64LE(FMeta, 16));
+  FPos := 24;
+  SetLength(FOff, N);
+  SetLength(FLen, N);
+  SetLength(FBuf, 1 shl 16);
+end;
+
+function TDupOutput.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  Result := 0;
+end;
+
+{ up to the next unique chunk that is not empty, or the end of the list }
+procedure TDupOutput.Next;
+var
+  Idx, Off: QWord;
+  Len: LongWord;
+  N: LongInt;
+begin
+  while (FLeft = 0) and (FChunks > 0) do
+  begin
+    Dec(FChunks);
+    Inc(FPos);
+    if FMeta[FPos - 1] = 0 then
+    begin
+      FLeft := GetU32LE(FMeta, FPos);
+      Inc(FPos, 4);
+      FOff[FCount] := FOutPos;
+      FLen[FCount] := FLeft;
+      Inc(FCount);
+      Continue;
+    end;
+    if not ReadVarint(FMeta, FPos, Length(FMeta) - 4, Idx) or
+       (Idx >= QWord(FCount)) then
+      DataError('dup meta has a bad chunk reference');
+    Off := FOff[SizeInt(Idx)];
+    Len := FLen[SizeInt(Idx)];
+    while Len > 0 do
+    begin
+      OsrepCheckCancel;
+      N := Length(FBuf);
+      if Len < LongWord(N) then
+        N := LongInt(Len);
+      FOut.ReadBack(Off, @FBuf[0], N);
+      FOut.WriteBuffer(FBuf[0], N);
+      Inc(Off, QWord(N));
+      Inc(FOutPos, QWord(N));
+      Dec(Len, LongWord(N));
+    end;
+  end;
+end;
+
+function TDupOutput.Write(const Buffer; Count: LongInt): LongInt;
+var
+  N: LongInt;
+begin
+  Result := 0;
+  while Result < Count do
+  begin
+    Next;
+    if FLeft = 0 then
+      DataError('dup body has trailing bytes');
+    N := Count - Result;
+    if LongWord(N) > FLeft then
+      N := LongInt(FLeft);
+    FOut.WriteBuffer((PByte(@Buffer) + Result)^, N);
+    Inc(Result, N);
+    Inc(FOutPos, QWord(N));
+    Dec(FLeft, LongWord(N));
+  end;
+end;
+
+procedure TDupOutput.Finish;
+begin
+  Next;
+  if FLeft > 0 then
+    DataError('dup body is shorter than its unique chunks');
 end;
 
 procedure TArchiveReader.RestoreDup(const Body: TBytes; out Output: TBytes);
@@ -2418,15 +2545,17 @@ end;
 procedure TArchiveReader.CheckMem(Need: QWord);
 begin
   if (FMemLimit > 0) and (Need > FMemLimit) then
-    raise EOsrepError.Create(3, Format('decoding needs %d bytes of memory, ' +
+    raise EOsrepMemLimit.Create(3, Format('decoding needs %d bytes of memory, ' +
       'more than the limit (-M) of %d', [Need, FMemLimit]));
 end;
 
 procedure TArchiveReader.DecodeToStream(OutStream: TStream);
 var
-  Body, Dummy: TBytes;
+  Body, Dummy, Meta: TBytes;
   BodyFile: TStream;
   AllLocal: Boolean;
+  Total: QWord;
+  Dup: TDupOutput;
 begin
   LoadHeaderFooter;
   CheckDigestType;
@@ -2442,6 +2571,26 @@ begin
       DecodeBlocks(OutStream, Dummy)
     else
       DecodeStreaming(OutStream, Dummy);
+    Exit;
+  end;
+
+  if OutStream is TOsrepReadBack then
+  begin
+    ReadMeta(Meta);
+    Total := DupOutputSize;   { it checks the whole list }
+    if (FMaxOutput > 0) and (Total > FMaxOutput) then
+      raise EOsrepError.Create(6, 'dup output exceeds max_output');
+    CheckMem(QWord(Length(Meta)) * 4 + TOsrepReadBack.MemoryUse);
+    Dup := TDupOutput.Create(TOsrepReadBack(OutStream), Meta);
+    try
+      if AllLocal then
+        DecodeBlocks(Dup, Dummy)
+      else
+        DecodeStreaming(Dup, Dummy);
+      Dup.Finish;
+    finally
+      Dup.Free;
+    end;
     Exit;
   end;
 

@@ -106,6 +106,59 @@ type
     function Write(const Buffer; Count: LongInt): LongInt; override;
   end;
 
+  { the decoder would need more memory than the limit it was given }
+  EOsrepMemLimit = class(EOsrepError);
+
+  { A caller's stream, from its position on.  Failed tells an error of the
+    disk from a damaged archive. }
+  TOsrepSource = class(TStream)
+  private
+    FBase: TStream;
+    FStart, FLen, FPos: Int64;
+    FFailed: Boolean;
+  protected
+    function GetSize: Int64; override;
+  public
+    constructor Create(ABase: TStream);
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    property Failed: Boolean read FFailed;
+  end;
+
+  { The output of a decoder that reads back what it wrote, instead of keeping
+    it in memory.  Written in order from the position ABase has; ABase must
+    be readable and seekable. }
+  TOsrepReadBack = class(TStream)
+  private
+    const
+      PageBits = 14;
+      PageCount = 512;   { 8 MiB in all }
+    var
+      FBase: TStream;
+      FStart, FPos, FAt: Int64;   { FAt: where FBase is, from FStart }
+      FFailed: Boolean;
+      FCache: PByte;
+      FPage: array[0..PageCount - 1] of Int64;
+      FHave: array[0..PageCount - 1] of LongInt;
+    procedure Fetch(Off: Int64; P: PByte; Count: LongInt);
+  protected
+    function GetSize: Int64; override;
+  public
+    const
+      MemoryUse = PageCount shl PageBits;
+    constructor Create(ABase: TStream);
+    destructor Destroy; override;
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    { Count bytes already written, at Off }
+    procedure ReadBack(Off: QWord; P: PByte; Count: SizeInt);
+    { leaves the caller's stream after the last byte }
+    procedure Finish;
+    property Failed: Boolean read FFailed;
+  end;
+
   EOsrepFixedFull = class(Exception);
 
   { writes into the caller's fixed buffer }
@@ -217,6 +270,197 @@ begin
     raise EOsrepError.Create(3, StringOfChar(' ', 200));
   except
   end;
+end;
+
+constructor TOsrepSource.Create(ABase: TStream);
+begin
+  inherited Create;
+  FBase := ABase;
+  FStart := ABase.Position;
+  FLen := ABase.Size - FStart;
+  if FLen < 0 then
+    FLen := 0;
+end;
+
+function TOsrepSource.GetSize: Int64;
+begin
+  Result := FLen;
+end;
+
+function TOsrepSource.Read(var Buffer; Count: LongInt): LongInt;
+var
+  N: LongInt;
+begin
+  Result := 0;
+  if (Count <= 0) or (FPos >= FLen) then
+    Exit;
+  if Count > FLen - FPos then
+    Count := LongInt(FLen - FPos);
+  try
+    if FBase.Position <> FStart + FPos then
+      FBase.Position := FStart + FPos;
+    while Result < Count do
+    begin
+      N := FBase.Read((PByte(@Buffer) + Result)^, Count - Result);
+      if N <= 0 then
+        raise EOsrepError.Create(3, 'cannot read the archive');
+      Inc(Result, N);
+    end;
+  except
+    FFailed := True;
+    raise;
+  end;
+  Inc(FPos, Result);
+end;
+
+function TOsrepSource.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  Result := 0;
+end;
+
+function TOsrepSource.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  case Origin of
+    soBeginning: FPos := Offset;
+    soCurrent: Inc(FPos, Offset);
+    soEnd: FPos := FLen + Offset;
+  end;
+  Result := FPos;
+end;
+
+constructor TOsrepReadBack.Create(ABase: TStream);
+var
+  I: LongInt;
+begin
+  inherited Create;
+  FBase := ABase;
+  FStart := ABase.Position;
+  for I := 0 to PageCount - 1 do
+    FPage[I] := -1;
+end;
+
+destructor TOsrepReadBack.Destroy;
+begin
+  if FCache <> nil then
+    FreeMem(FCache);
+  inherited Destroy;
+end;
+
+function TOsrepReadBack.GetSize: Int64;
+begin
+  Result := FPos;
+end;
+
+function TOsrepReadBack.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  Result := 0;
+end;
+
+function TOsrepReadBack.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  Result := FPos;
+end;
+
+function TOsrepReadBack.Write(const Buffer; Count: LongInt): LongInt;
+var
+  N: LongInt;
+begin
+  Result := 0;
+  try
+    if FAt <> FPos then
+      FBase.Position := FStart + FPos;
+    FAt := -1;
+    while Result < Count do
+    begin
+      N := FBase.Write((PByte(@Buffer) + Result)^, Count - Result);
+      if N <= 0 then
+        raise EOsrepError.Create(3, 'cannot write the output');
+      Inc(Result, N);
+    end;
+  except
+    FFailed := True;
+    raise;
+  end;
+  Inc(FPos, Result);
+  FAt := FPos;
+end;
+
+procedure TOsrepReadBack.Fetch(Off: Int64; P: PByte; Count: LongInt);
+var
+  N: LongInt;
+begin
+  try
+    if FAt <> Off then
+      FBase.Position := FStart + Off;
+    FAt := -1;
+    Inc(Off, Count);
+    while Count > 0 do
+    begin
+      N := FBase.Read(P^, Count);
+      if N <= 0 then
+        raise EOsrepError.Create(3, 'cannot read the output back');
+      Inc(P, N);
+      Dec(Count, N);
+    end;
+  except
+    FFailed := True;
+    raise;
+  end;
+  FAt := Off;
+end;
+
+procedure TOsrepReadBack.ReadBack(Off: QWord; P: PByte; Count: SizeInt);
+const
+  PageSize = 1 shl PageBits;
+var
+  Pg: Int64;
+  S, O, N: LongInt;
+begin
+  if (Count < 0) or (Off > QWord(FPos)) or (QWord(Count) > QWord(FPos) - Off)
+  then
+    raise EOsrepError.Create(5, 'match source is not written yet');
+  while Count > 0 do
+  begin
+    if Count >= PageSize then
+    begin
+      N := 1 shl 26;
+      if Count < N then
+        N := LongInt(Count);
+      Fetch(Int64(Off), P, N);
+    end
+    else
+    begin
+      Pg := Int64(Off shr PageBits);
+      S := LongInt(Pg and (PageCount - 1));
+      O := LongInt(Off and (PageSize - 1));
+      N := PageSize - O;
+      if Count < N then
+        N := LongInt(Count);
+      if FCache = nil then
+        FCache := GetMem(MemoryUse);   { not cleared: most use a part }
+      { a page read before it was whole is read again }
+      if (FPage[S] <> Pg) or (FHave[S] < O + N) then
+      begin
+        FPage[S] := -1;
+        FHave[S] := PageSize;
+        if FPos - Pg shl PageBits < PageSize then
+          FHave[S] := LongInt(FPos - Pg shl PageBits);
+        Fetch(Pg shl PageBits, FCache + S shl PageBits, FHave[S]);
+        FPage[S] := Pg;
+      end;
+      Move((FCache + S shl PageBits + O)^, P^, N);
+    end;
+    Inc(Off, QWord(N));
+    Inc(P, N);
+    Dec(Count, N);
+  end;
+end;
+
+procedure TOsrepReadBack.Finish;
+begin
+  if FAt <> FPos then
+    FBase.Position := FStart + FPos;
+  FAt := FPos;
 end;
 
 constructor TOsrepPtrStream.Create(P: Pointer; Len: QWord);
