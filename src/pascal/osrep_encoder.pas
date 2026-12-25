@@ -299,7 +299,7 @@ procedure OsrepLrFind(Data: Pointer; N: QWord; MinLen, Win, Step,
 var
   D: PByte;
   Bw1, H, Q, LastEnd, NextIns, M, F, P, Fl, Bl, BestLen, BestSrc, BestBack,
-    Dst, E, RepQ, LastDist, NearSrc, SkipTo: QWord;
+    Dst, E, RepQ, LastDist, NearSrc, NearDst, SkipTo: QWord;
   B: PLongWord;
   Tag, W, I: LongWord;
   Found, NearSet: Boolean;
@@ -367,6 +367,7 @@ begin
       BestSrc := 0;
       BestBack := 0;
       NearSrc := 0;
+      NearDst := 0;
       NearSet := False;
       for W := 0 to LrWays - 1 do
       begin
@@ -388,6 +389,7 @@ begin
         begin
           NearSet := True;
           NearSrc := P - Bl;
+          NearDst := Q - Bl;
         end;
         if Fl + Bl > BestLen then
         begin
@@ -407,7 +409,7 @@ begin
         SkipTo := Dst + BestLen - Win;
         BestLen := BestLen - BestLen mod Ex.ShortAlign;
         if (BestLen >= Ex.ShortMin) and
-           (LrFarCb(@Coll, NearSrc, Dst) <> 0) and
+           (LrFarCb(@Coll, NearSrc, NearDst) <> 0) and
            (LrFarCb(@Coll, BestSrc, Dst) <> 0) and
            not LrCheap(D, Dst, BestLen) then
         begin
