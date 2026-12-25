@@ -723,7 +723,9 @@ int osrep_lr_feed(void *state, const uint64_t *rec, uint64_t count) {
       uint32_t *b = lr_bucket(pr->table, pr->tbits, m);
       uint32_t tag = (uint32_t)m & 0xFFFFu;
       uint64_t best_len = 0, best_src = 0, best_back = 0, full;
-      uint64_t near_src = 0;   /* of the newest one that is long enough */
+      /* the newest one that is long enough, with its own start: extended
+         back more or less than the best one */
+      uint64_t near_src = 0, near_dst = 0;
       int near_set = 0;
       uint32_t w;
       for (w = 0; w < LR_WAYS; w++) {
@@ -743,6 +745,7 @@ int osrep_lr_feed(void *state, const uint64_t *rec, uint64_t count) {
         if (!near_set && fl + bl >= pr->short_min) {
           near_set = 1;
           near_src = p - bl;
+          near_dst = q - bl;
         }
         if (fl + bl > best_len) {
           best_len = fl + bl;
@@ -759,8 +762,9 @@ int osrep_lr_feed(void *state, const uint64_t *rec, uint64_t count) {
         const uint64_t dst = q - best_back, fwd_end = dst + full;
         int take = 0;
         full -= lr_mod(full, pr->short_align);
-        if (full >= pr->short_min && pr->far(pr->ctx, near_src, dst) &&
-            (near_src == best_src || pr->far(pr->ctx, best_src, dst))) {
+        if (full >= pr->short_min && pr->far(pr->ctx, near_src, near_dst) &&
+            ((near_src == best_src && near_dst == dst) ||
+             pr->far(pr->ctx, best_src, dst))) {
           const int c = lr_cheap(s, dst, full);
           if (io->err) return io->err;
           take = !c;

@@ -12,7 +12,7 @@ CC=${CC:-cc}
 CORPUS="$TMP/corpus"
 NAT="$TMP/native"
 REF="$TMP/reference"
-mkdir -p "$CORPUS" "$NAT/u" "$REF/u"
+mkdir -p "$CORPUS" "$NAT/u" "$NAT/uco" "$REF/u"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -163,6 +163,20 @@ for o in "--for=lzma" "--window=64mb" "--for=zpaq --window=64mb" "-m3 --for=xz" 
   "$NAT/osrep" $o "$TMP/two.bin" "$TMP/two.osr" 2>/dev/null || rc=$?
   [ "$rc" -eq 2 ] || fail "$o: rc=$rc"
 done
+
+echo "== --for: the newest and the longest repeat keep their own starts =="
+# with -Co, a source after its destination stops the encoder
+fpc -Mobjfpc -O2 -Sh -Co -Cr -Fu"$ROOT/src/pascal" -Fo"$NAT" -FU"$NAT/uco" \
+  -o"$NAT/osrep-co" "$ROOT/src/pascal/osrep.lpr" >"$TMP/co.log" 2>&1 || {
+  cat "$TMP/co.log"
+  fail "fpc -Co"
+}
+python3 "$ROOT/tests/far_pairs.py" "$TMP/far.bin" || fail "far_pairs.py"
+for x in "$NAT/osrep-co" "$NAT/osrep" "$REF/osrep"; do
+  "$x" --for=xz --window=16kb "$TMP/far.bin" "$TMP/far.osr" || fail "far pairs: $x"
+  md5sum < "$TMP/far.osr"
+done | sort -u | wc -l | grep -qx 1 || fail "far pairs: the builds differ"
+"$NAT/osrep" -d "$TMP/far.osr" - | cmp - "$TMP/far.bin" || fail "far pairs: round trip"
 
 echo "== matches cross blocks =="
 "$NAT/osrep" -m6 -l64 -b64kb "$CORPUS/versions.bin" "$TMP/v.osr"
