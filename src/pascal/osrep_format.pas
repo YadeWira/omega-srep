@@ -99,6 +99,29 @@ type
     Flags: Byte;
   end;
 
+  { a read-only stream over the caller's memory, without a copy }
+  TOsrepPtrStream = class(TCustomMemoryStream)
+  public
+    constructor Create(P: Pointer; Len: QWord);
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+  end;
+
+  EOsrepFixedFull = class(Exception);
+
+  { writes into the caller's fixed buffer }
+  TOsrepFixedOut = class(TStream)
+  private
+    FMem: PByte;
+    FCap, FPos, FSize: QWord;
+  protected
+    function GetSize: Int64; override;
+  public
+    constructor Create(P: PByte; Cap: QWord);
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
 function GetU32LE(const Buf: TBytes; Offset: SizeInt): LongWord;
 function GetU64LE(const Buf: TBytes; Offset: SizeInt): QWord;
 procedure PutU32LE(var Buf: array of Byte; Offset: SizeInt; Value: LongWord);
@@ -119,16 +142,17 @@ procedure DataError(const Msg: string);
 
 { Progress and cancellation for a program that embeds OSREP.  The hooks belong
   to the thread that sets them, stay until OsrepClearHooks, and are called
-  only on it, by the calls it makes (OsrepM6Encode, OsrepM6Decode,
-  EncodeToStream, TArchiveReader, OsrepRunArgs), whatever the threads those
-  use.  They do not change the output.  A hook must not raise an exception.
+  only on it, by the calls it makes (OsrepM6Encode, OsrepM6Decode, the same of
+  osrep_v6, OsrepRunArgs), whatever the threads those use.  They do not change
+  the output.  A hook must not raise an exception.
 
   Progress: Done of Total bytes of pass Pass of Passes (-m6 encodes in 3
   passes, or only in the last one for a tiny input, and everything else takes
   1); Done never goes back in a pass and ends at
   Total.  Cancel: any value but 0 ends the call with OsrepErrorCancelled
   (OSREP_M6_E_CANCELLED).  Both come after each few hundred KiB in a -m6
-  search, at least after every block elsewhere. }
+  search, at least after every block elsewhere.  While -dup looks for its
+  chunks, before the first block, only Cancel is called. }
 const
   OsrepErrorCancelled = 7;
 
@@ -143,6 +167,8 @@ procedure OsrepSetHooks(Progress: TOsrepProgressHook; Cancel: TOsrepCancelHook;
 procedure OsrepClearHooks;
 { for the encoder and the decoder: calls the hooks of this thread }
 procedure OsrepStep(Pass, Passes: LongWord; Done, Total: QWord);
+{ only the cancel hook }
+procedure OsrepCheckCancel;
 
 implementation
 
@@ -168,8 +194,75 @@ procedure OsrepStep(Pass, Passes: LongWord; Done, Total: QWord);
 begin
   if Assigned(HookProgress) then
     HookProgress(HookUser, Pass, Passes, Done, Total);
+  OsrepCheckCancel;
+end;
+
+procedure OsrepCheckCancel;
+begin
   if Assigned(HookCancel) and (HookCancel(HookUser) <> 0) then
     raise EOsrepError.Create(OsrepErrorCancelled, 'cancelled');
+end;
+
+constructor TOsrepPtrStream.Create(P: Pointer; Len: QWord);
+begin
+  inherited Create;
+  SetPointer(P, PtrInt(Len));
+end;
+
+function TOsrepPtrStream.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  raise EStreamError.Create('read-only stream');
+  Result := 0;
+end;
+
+constructor TOsrepFixedOut.Create(P: PByte; Cap: QWord);
+begin
+  inherited Create;
+  FMem := P;
+  FCap := Cap;
+  FPos := 0;
+  FSize := 0;
+end;
+
+function TOsrepFixedOut.GetSize: Int64;
+begin
+  Result := Int64(FSize);
+end;
+
+function TOsrepFixedOut.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  raise EStreamError.Create('write-only stream');
+  Result := 0;
+end;
+
+function TOsrepFixedOut.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  Result := 0;
+  if Count <= 0 then
+    Exit;
+  if QWord(Count) > FCap - FPos then
+    raise EOsrepFixedFull.Create('the output buffer is too small');
+  Move(Buffer, FMem[FPos], Count);
+  Inc(FPos, QWord(Count));
+  if FPos > FSize then
+    FSize := FPos;
+  Result := Count;
+end;
+
+function TOsrepFixedOut.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+var
+  NewPos: Int64;
+begin
+  case Origin of
+    soBeginning: NewPos := Offset;
+    soCurrent: NewPos := Int64(FPos) + Offset;
+  else
+    NewPos := Int64(FSize) + Offset;
+  end;
+  if (NewPos < 0) or (QWord(NewPos) > FCap) then
+    raise EOsrepFixedFull.Create('seek outside the output buffer');
+  FPos := QWord(NewPos);
+  Result := NewPos;
 end;
 
 constructor EOsrepError.Create(ACode: Integer; const AMsg: string);

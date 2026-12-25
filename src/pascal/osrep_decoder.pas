@@ -51,6 +51,7 @@ type
     FMaxOutput: QWord;
     FMemLimit: QWord;
     FTempDir: string;
+    FNoTempFiles: Boolean;
     FHeader: TArchiveHeader;
     FFooter: TArchiveFooter;
     FSeed: TBytes;
@@ -118,6 +119,8 @@ type
     { where DecodeToStream puts the body of a large -dup archive while it
       restores it ('' = the system's temporary directory) }
     property TempDir: string read FTempDir write FTempDir;
+    { DecodeToStream keeps that body in memory, whatever its size }
+    property NoTempFiles: Boolean read FNoTempFiles write FNoTempFiles;
   end;
 
 implementation
@@ -2435,7 +2438,7 @@ begin
   { Large dup bodies are restored from a temporary file, so the body does not
     stay in RAM; a body that cannot be created falls back to memory. }
   BodyFile := nil;
-  if FHeader.OriginalSize > OsrepDupBodyMemoryLimit then
+  if (FHeader.OriginalSize > OsrepDupBodyMemoryLimit) and not FNoTempFiles then
   begin
     try
       { private to this run: a shared name let two runs mix their bodies }

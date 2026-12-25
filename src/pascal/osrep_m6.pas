@@ -150,92 +150,6 @@ uses
 threadvar
   LastErr: string;
 
-type
-  { a read-only stream over the caller's memory, without a copy }
-  TPtrStream = class(TCustomMemoryStream)
-  public
-    constructor Create(P: Pointer; Len: QWord);
-    function Write(const Buffer; Count: LongInt): LongInt; override;
-  end;
-
-  EDstFull = class(Exception);
-
-  { writes into the caller's fixed buffer }
-  TFixedOut = class(TStream)
-  private
-    FMem: PByte;
-    FCap, FPos, FSize: QWord;
-  protected
-    function GetSize: Int64; override;
-  public
-    constructor Create(P: PByte; Cap: QWord);
-    function Read(var Buffer; Count: LongInt): LongInt; override;
-    function Write(const Buffer; Count: LongInt): LongInt; override;
-    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
-  end;
-
-constructor TPtrStream.Create(P: Pointer; Len: QWord);
-begin
-  inherited Create;
-  SetPointer(P, PtrInt(Len));
-end;
-
-function TPtrStream.Write(const Buffer; Count: LongInt): LongInt;
-begin
-  raise EStreamError.Create('read-only stream');
-  Result := 0;
-end;
-
-constructor TFixedOut.Create(P: PByte; Cap: QWord);
-begin
-  inherited Create;
-  FMem := P;
-  FCap := Cap;
-  FPos := 0;
-  FSize := 0;
-end;
-
-function TFixedOut.GetSize: Int64;
-begin
-  Result := Int64(FSize);
-end;
-
-function TFixedOut.Read(var Buffer; Count: LongInt): LongInt;
-begin
-  raise EStreamError.Create('write-only stream');
-  Result := 0;
-end;
-
-function TFixedOut.Write(const Buffer; Count: LongInt): LongInt;
-begin
-  Result := 0;
-  if Count <= 0 then
-    Exit;
-  if QWord(Count) > FCap - FPos then
-    raise EDstFull.Create('the output buffer is too small');
-  Move(Buffer, FMem[FPos], Count);
-  Inc(FPos, QWord(Count));
-  if FPos > FSize then
-    FSize := FPos;
-  Result := Count;
-end;
-
-function TFixedOut.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
-var
-  NewPos: Int64;
-begin
-  case Origin of
-    soBeginning: NewPos := Offset;
-    soCurrent: NewPos := Int64(FPos) + Offset;
-  else
-    NewPos := Int64(FSize) + Offset;
-  end;
-  if (NewPos < 0) or (QWord(NewPos) > FCap) then
-    raise EDstFull.Create('seek outside the output buffer');
-  FPos := QWord(NewPos);
-  Result := NewPos;
-end;
-
 procedure OsrepM6ParamsDefault(out P: TOsrepM6Params);
 begin
   P.MinLen := OSREP_M6_MINLEN_DEFAULT;
@@ -413,7 +327,7 @@ end;
 function FromException(E: Exception): LongInt;
 begin
   LastErr := E.Message;
-  if E is EDstFull then
+  if E is EOsrepFixedFull then
     Result := OSREP_M6_E_DST
   else if E is EOutOfMemory then
     Result := OSREP_M6_E_MEM
@@ -488,8 +402,8 @@ function EncodeWith(Method: LongInt; Src: PByte; SrcLen: QWord; Dst: PByte;
   DstCap: QWord; out DstLen: QWord; const P: TOsrepM6Params): LongInt;
 var
   Opt: TEncoderOptions;
-  InS: TPtrStream;
-  OutS: TFixedOut;
+  InS: TOsrepPtrStream;
+  OutS: TOsrepFixedOut;
 begin
   DstLen := 0;
   LastErr := '';
@@ -526,10 +440,10 @@ begin
       Opt.UseHash := P.Digest;
       if not P.Digest then
         Opt.Seed := nil;
-      InS := TPtrStream.Create(Src, SrcLen);
-      OutS := TFixedOut.Create(Dst, DstCap);
+      InS := TOsrepPtrStream.Create(Src, SrcLen);
+      OutS := TOsrepFixedOut.Create(Dst, DstCap);
       EncodeToStream(InS, OutS, Opt);
-      DstLen := OutS.FSize;
+      DstLen := QWord(OutS.Size);
       Result := OSREP_M6_OK;
     except
       on E: Exception do
@@ -557,7 +471,7 @@ begin
     Result := EncodeWith(6, Src, SrcLen, Dst, DstCap, DstLen, P);
 end;
 
-function OpenReader(Src: PByte; SrcLen: QWord; out S: TPtrStream;
+function OpenReader(Src: PByte; SrcLen: QWord; out S: TOsrepPtrStream;
   out R: TArchiveReader): LongInt;
 begin
   S := nil;
@@ -567,7 +481,7 @@ begin
     LastErr := 'nil buffer or stream too large';
     Exit(OSREP_M6_E_ARG);
   end;
-  S := TPtrStream.Create(Src, SrcLen);
+  S := TOsrepPtrStream.Create(Src, SrcLen);
   R := TArchiveReader.CreateFromStream(S, False);
   Result := OSREP_M6_OK;
 end;
@@ -582,7 +496,7 @@ end;
 function OsrepM6OrigSize(Src: PByte; SrcLen: QWord;
   out OrigLen: QWord): LongInt;
 var
-  S: TPtrStream;
+  S: TOsrepPtrStream;
   R: TArchiveReader;
   Info: TArchiveInfo;
 begin
@@ -620,7 +534,7 @@ end;
 
 function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
 var
-  S: TPtrStream;
+  S: TOsrepPtrStream;
   R: TArchiveReader;
   Orig, Patches: QWord;
 begin
@@ -656,7 +570,7 @@ end;
 function OsrepM6Decode(Src: PByte; SrcLen: QWord; Dst: PByte;
   DstLen: QWord): LongInt;
 var
-  S: TPtrStream;
+  S: TOsrepPtrStream;
   R: TArchiveReader;
 begin
   LastErr := '';

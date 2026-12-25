@@ -17,7 +17,7 @@ NAME=osrep-unit-$VER
 D=$OUT/$NAME
 rm -rf "$D"
 mkdir -p "$D/src/pascal" "$D/src/c" "$D/obj"
-UNITS="osrep_m6 osrep_cli osrep_encoder osrep_near osrep_decoder osrep_dedup osrep_tempfile osrep_format osrep_crc osrep_vhash osrep_aes"
+UNITS="osrep_m6 osrep_v6 osrep_cli osrep_encoder osrep_near osrep_decoder osrep_dedup osrep_tempfile osrep_format osrep_crc osrep_vhash osrep_aes"
 CSRC="osrep_lr osrep_match osrep_cdc osrep_vhash_nh osrep_crc_native"
 for u in $UNITS; do cp "$ROOT/src/pascal/$u.pas" "$D/src/pascal/"; done
 for c in $CSRC; do cp "$ROOT/src/c/$c.c" "$D/src/c/"; done
@@ -68,7 +68,7 @@ for u in $UNITS; do
 done
 
 cat > "$D/VERSION" <<EOF
-OSREP $VER, embeddable -m6 API (osrep_m6.pas) and command line (osrep_cli.pas), stream formats .osr v7 (frozen) and v8 (-m7, a draft)
+OSREP $VER, embeddable APIs (osrep_m6.pas, osrep_v6.pas) and command line (osrep_cli.pas), stream formats .osr v6 and v7 (frozen) and v8 (-m7, a draft)
 EOF
 cat > "$D/README.md" <<'EOF'
 # OSREP embeddable -m6 API
@@ -78,6 +78,10 @@ memory: `OsrepM6Encode` writes a standard `.osr` v7 stream (the `osrep` CLI
 decodes it, and this unit decodes the CLI's), `OsrepM6Decode` writes the
 original in place into a buffer of its exact size. See the unit's header
 and `TOsrepM6Params`.
+
+`src/pascal/osrep_v6.pas` (since 1.2.0) is the same for `-m0` to `-m5`, with or
+without `-dup`: `OsrepV6Encode` and `OsrepV6Decode`, stream format v6. It also
+needs `osrep_dedup.pas` and `osrep_cdc.o`.
 
 Build: put `src/pascal` on the unit path (`-Fu`) and `obj` on the object
 path (`-Fo`), the same for every target: the units pick the objects of the

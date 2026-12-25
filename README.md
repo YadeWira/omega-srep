@@ -83,11 +83,13 @@ For every 1.x release:
 - **C library:** the functions of `include/osrep.h`, their error codes and the
   layout of `osrep_options` do not change. New functions may be added, and new
   fields only in its `reserved` words.
-- **Pascal units:** the same for the interface of `osrep_m6.pas`, for
-  `OsrepRunArgs` and `osrep_run` in `osrep_cli.pas`, and for `OsrepSetHooks` and
-  `OsrepClearHooks` in `osrep_format.pas`. `TOsrepM6Params` may grow: fill it
-  with `OsrepM6ParamsDefault` or `OsrepM6ParamsFor` first. The other units are
-  internal.
+- **Pascal units:** the same for the interfaces of `osrep_m6.pas` (`-m6`) and
+  `osrep_v6.pas` (`-m0` to `-m5`, since 1.2.0), for `OsrepRunArgs` and `osrep_run` in `osrep_cli.pas`, and for `OsrepSetHooks` and
+  `OsrepClearHooks` in `osrep_format.pas`. `TOsrepM6Params` and
+  `TOsrepV6Params` may grow: fill them with `OsrepM6ParamsDefault`,
+  `OsrepM6ParamsFor` or `OsrepV6ParamsDefault` first. Everything else in the
+  units is internal and may change in any version: `TEncoderOptions`,
+  `EncodeToStream`, `TArchiveReader` and `BuildDedup` among them.
 
 **Not promised:** that two versions write the same bytes for the same input and
 options. One version does, on every platform; a later one may compress better.

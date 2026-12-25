@@ -1127,6 +1127,7 @@ type
     RecordsSize: LongWord;
     LiteralSize: LongWord;
     ErrorMsg: string;
+    NoMemory: Boolean;
     procedure EncodeOne;
   end;
 
@@ -1156,7 +1157,10 @@ begin
     LiteralSize := LongWord(Length(Literals));
   except
     on E: Exception do
+    begin
       ErrorMsg := E.Message;
+      NoMemory := E is EOutOfMemory;
+    end;
   end;
 end;
 
@@ -2076,6 +2080,7 @@ var
     offset) }
   Written: QWord;
   ErrMsg: string;
+  NoMemory: Boolean;
   Jobs: array of TEncodeJob;
   Workers: array of TEncodeThread;
   BSize: QWord;
@@ -2220,6 +2225,7 @@ begin
     end;
 
     ErrMsg := '';
+    NoMemory := False;
     for J := 0 to BatchCount - 1 do
     begin
       if Workers[J] <> nil then
@@ -2228,12 +2234,17 @@ begin
         Workers[J].Free;
       end;
       if (ErrMsg = '') and (Jobs[J].ErrorMsg <> '') then
+      begin
         ErrMsg := Jobs[J].ErrorMsg;
+        NoMemory := Jobs[J].NoMemory;
+      end;
     end;
     if ErrMsg <> '' then
     begin
       for J := 0 to BatchCount - 1 do
         Jobs[J].Free;
+      if NoMemory then
+        raise EOutOfMemory.Create(ErrMsg);
       raise EOsrepError.Create(2, ErrMsg);
     end;
 

@@ -41,6 +41,9 @@ type
 
 function BuildDedup(const Data: TBytes; Chunker: TDedupChunker;
   out Res: TDedupResult): Boolean;
+{ the same over the caller's memory; both call the cancel hook }
+function BuildDedupMem(Data: PByte; Len: SizeInt; Chunker: TDedupChunker;
+  out Res: TDedupResult): Boolean;
 
 implementation
 
@@ -88,17 +91,17 @@ type
     FChunkCount: QWord;
     procedure InitTable(Size: SizeInt);
     procedure GrowTable;
-    function InternChunk(const Data: TBytes; Start: SizeInt; Len: LongWord;
+    function InternChunk(Data: PByte; Start: SizeInt; Len: LongWord;
       Hash: QWord; out IsNew: Boolean): LongWord;
-    procedure EmitChunkHashed(const Data: TBytes; Start: SizeInt;
+    procedure EmitChunkHashed(Data: PByte; Start: SizeInt;
       Len: LongWord; Hash: QWord);
-    procedure EmitChunk(const Data: TBytes; Start: SizeInt; Len: LongWord);
-    procedure BuildPascal(const Data: TBytes; Chunker: TDedupChunker);
+    procedure EmitChunk(Data: PByte; Start: SizeInt; Len: LongWord);
+    procedure BuildPascal(Data: PByte; Size: SizeInt; Chunker: TDedupChunker);
 {$ifndef OSREP_NO_NATIVE}
-    procedure BuildNative(const Data: TBytes; Chunker: TDedupChunker);
+    procedure BuildNative(Data: PByte; Size: SizeInt; Chunker: TDedupChunker);
 {$endif}
   public
-    function Build(const Data: TBytes; Chunker: TDedupChunker;
+    function Build(Data: PByte; Size: SizeInt; Chunker: TDedupChunker;
       out Res: TDedupResult): Boolean;
   end;
 
@@ -163,7 +166,7 @@ begin
   B.AddByte(Byte(V));
 end;
 
-function HashChunk(const Data: TBytes; Start: SizeInt; Len: SizeInt): QWord;
+function HashChunk(Data: PByte; Start: SizeInt; Len: SizeInt): QWord;
 var
   I: SizeInt;
   H: QWord;
@@ -208,7 +211,7 @@ begin
     end;
 end;
 
-function TDedupBuilder.InternChunk(const Data: TBytes; Start: SizeInt;
+function TDedupBuilder.InternChunk(Data: PByte; Start: SizeInt;
   Len: LongWord; Hash: QWord; out IsNew: Boolean): LongWord;
 var
   Slot: SizeInt;
@@ -240,7 +243,7 @@ begin
   Inc(FUniqueCount);
 end;
 
-procedure TDedupBuilder.EmitChunkHashed(const Data: TBytes; Start: SizeInt;
+procedure TDedupBuilder.EmitChunkHashed(Data: PByte; Start: SizeInt;
   Len: LongWord; Hash: QWord);
 var
   Index: LongWord;
@@ -258,15 +261,16 @@ begin
     AddVarint(FEntries, Index);
   end;
   Inc(FChunkCount);
+  OsrepCheckCancel;
 end;
 
-procedure TDedupBuilder.EmitChunk(const Data: TBytes; Start: SizeInt;
+procedure TDedupBuilder.EmitChunk(Data: PByte; Start: SizeInt;
   Len: LongWord);
 begin
   EmitChunkHashed(Data, Start, Len, HashChunk(Data, Start, Len));
 end;
 
-procedure TDedupBuilder.BuildPascal(const Data: TBytes;
+procedure TDedupBuilder.BuildPascal(Data: PByte; Size: SizeInt;
   Chunker: TDedupChunker);
 var
   I, Start, Len: SizeInt;
@@ -284,7 +288,7 @@ begin
     Pow := Pow * QWord($100000001B3);
   Start := 0;
   Len := 0;
-  for I := 0 to Length(Data) - 1 do
+  for I := 0 to Size - 1 do
   begin
     C := Data[I];
     if Chunker = dcOrder1 then
@@ -330,45 +334,63 @@ begin
 end;
 
 {$ifndef OSREP_NO_NATIVE}
-procedure TDedupBuilder.BuildNative(const Data: TBytes;
+procedure TDedupBuilder.BuildNative(Data: PByte; Size: SizeInt;
   Chunker: TDedupChunker);
+const
+  { many times OsrepDupMaxChunk }
+  SliceSize = 16 shl 20;
 var
   Chunks: array of TOsrepChunk;
   Cap, N: SizeUInt;
-  I: SizeInt;
-  P: Pointer;
+  I, Start, Len: SizeInt;
 begin
-  Cap := SizeUInt(Length(Data) div OsrepDupMinChunk) + 2;
-  SetLength(Chunks, Cap);
-  if Length(Data) > 0 then
-    P := @Data[0]
-  else
-    P := nil;
-  N := OsrepCdcFind(P, SizeUInt(Length(Data)), Ord(Chunker), @Chunks[0], Cap);
-  if N = High(SizeUInt) then
-    raise Exception.Create('CDC chunk capacity is too small');
-  for I := 0 to SizeInt(N) - 1 do
-    EmitChunkHashed(Data, SizeInt(Chunks[I].Offset), Chunks[I].Len,
-      Chunks[I].Hash);
+  { By slices, so that a cancel is seen in time.  The chunker starts afresh
+    after each cut, so a slice that starts at one gives the same chunks; the
+    last chunk of a slice may be cut short by its end and is done again in the
+    next. }
+  Start := 0;
+  Chunks := nil;
+  while Start < Size do
+  begin
+    Len := Size - Start;
+    if Len > SliceSize then
+      Len := SliceSize;
+    Cap := SizeUInt(Len div OsrepDupMinChunk) + 2;
+    if SizeUInt(Length(Chunks)) < Cap then
+      SetLength(Chunks, Cap);
+    N := OsrepCdcFind(Data + Start, SizeUInt(Len), Ord(Chunker), @Chunks[0],
+      Cap);
+    if N = High(SizeUInt) then
+      raise Exception.Create('CDC chunk capacity is too small');
+    if Len < Size - Start then
+      Dec(N);
+    for I := 0 to SizeInt(N) - 1 do
+      EmitChunkHashed(Data, Start + SizeInt(Chunks[I].Offset), Chunks[I].Len,
+        Chunks[I].Hash);
+    if Len < Size - Start then
+      Inc(Start, SizeInt(Chunks[N].Offset))
+    else
+      Start := Size;
+  end;
 end;
 {$endif}
 
-function TDedupBuilder.Build(const Data: TBytes; Chunker: TDedupChunker;
+function TDedupBuilder.Build(Data: PByte; Size: SizeInt; Chunker: TDedupChunker;
   out Res: TDedupResult): Boolean;
 begin
   Res.Body := nil;
   Res.Meta := nil;
   Res.ChunkCount := 0;
   Res.UniqueCount := 0;
-  Res.OriginalSize := Length(Data);
+  Res.OriginalSize := QWord(Size);
   FBody.Init;
   FEntries.Init;
   FChunkCount := 0;
   InitTable(1024);
 {$ifdef OSREP_NO_NATIVE}
-  BuildPascal(Data, Chunker);
+  BuildPascal(Data, Size, Chunker);
 {$else}
-  BuildNative(Data, Chunker);
+  BuildNative(Data, Size, Chunker);
 {$endif}
 
   SetLength(Res.Body, FBody.Len);
@@ -388,17 +410,23 @@ begin
   Result := True;
 end;
 
-function BuildDedup(const Data: TBytes; Chunker: TDedupChunker;
+function BuildDedupMem(Data: PByte; Len: SizeInt; Chunker: TDedupChunker;
   out Res: TDedupResult): Boolean;
 var
   Builder: TDedupBuilder;
 begin
   Builder := TDedupBuilder.Create;
   try
-    Result := Builder.Build(Data, Chunker, Res);
+    Result := Builder.Build(Data, Len, Chunker, Res);
   finally
     Builder.Free;
   end;
+end;
+
+function BuildDedup(const Data: TBytes; Chunker: TDedupChunker;
+  out Res: TDedupResult): Boolean;
+begin
+  Result := BuildDedupMem(PByte(Data), Length(Data), Chunker, Res);
 end;
 
 end.

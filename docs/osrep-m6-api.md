@@ -83,6 +83,38 @@ R := OsrepM6Decode(Stream, StreamLen, Out, Orig);   { la misma de siempre }
 - **`OsrepM6DecMem` no vale para v8:** el decoder guarda además las diferencias
   de un bloque. `OsrepM6DecMemOf` lo calcula del stream, v7 o v8.
 
+## `-m0` a `-m5`: `osrep_v6.pas` (1.2.0)
+
+La misma forma de API para el formato v6, con o sin `-dup`. Es la puerta
+pública a esos métodos: `EncodeToStream`, `TArchiveReader` y `BuildDedup` son
+internos y pueden cambiar en cualquier versión.
+
+```pascal
+uses osrep_v6, osrep_m6;          { los códigos son los de osrep_m6 }
+var P: TOsrepV6Params;
+
+OsrepV6ParamsDefault(P, 3);       { lo que usa `osrep -m3`, con un hilo }
+P.Dup := True;                    { -dup; -m1 y -m2 lo hacen siempre }
+Cap := OsrepV6Bound(SrcLen, P);
+R := OsrepV6Encode(Src, SrcLen, Dst, Cap, Len, P);
+R := OsrepV6OrigSize(Stream, StreamLen, Orig);     { el tamaño final, con -dup también }
+R := OsrepV6Decode(Stream, StreamLen, Out, Orig);
+```
+
+- Los bytes son los de `osrep` con las mismas opciones: `MinLen` es `-l`,
+  `BlockSize` `-b`, `ChainDepth` `-a`, `Stride` `-c`, `Seed` `--seed` y
+  `Digest` = `False` es `-hash-`. Por defecto el digest está **activo**, como
+  en el programa y al revés que en `osrep_m6`.
+- `OsrepV6Bound` es una cota exacta por bloque. Con los valores por defecto,
+  1,5 veces la entrada: un match de 4 bytes puede costar 6. En el peor caso
+  que probamos, el stream ocupa el 99 % de la cota.
+- `OsrepV6*` lee solo v6 y `OsrepM6*` solo v7 y v8. Con un stream de la otra
+  dan `OSREP_M6_E_VERSION`, así que se puede probar una y después la otra.
+- No usa archivos. Con `-dup`, además de la salida, comprimir y descomprimir
+  guardan en memoria los datos sin duplicados.
+- Progreso y cancelación, igual que abajo, en 1 pasada. Mientras `-dup` busca
+  los trozos solo se consulta la cancelación.
+
 ## Progreso y cancelación (0.2.1)
 
 En `osrep_format`:
@@ -102,7 +134,7 @@ OsrepClearHooks;
   última) y descomprime en 1. En cada pasada `Done` no retrocede y termina en
   `Total`.
 - Si se cancela, la salida queda a medias: hay que descartarla.
-- También valen para los métodos v6 y para `OsrepRunArgs`, que devuelve 7.
+- También valen para `osrep_v6` y para `OsrepRunArgs`, que devuelve 7.
 
 ## Ejecutables estáticos en Linux
 
@@ -139,12 +171,13 @@ lo que se usa de verdad está lejos de eso.
 
 `scripts/build_osrep_unit.sh` arma `osrep-unit-<ver>.tar.gz`:
 
-- `src/pascal/`: `osrep_m6`, `osrep_encoder`, `osrep_decoder`,
+- `src/pascal/`: `osrep_m6`, `osrep_near` (desde 1.1.0), `osrep_encoder`, `osrep_decoder`,
   `osrep_format`, `osrep_tempfile` (desde 0.1.2), `osrep_crc`,
-  `osrep_vhash`, `osrep_aes`; y para la línea de comandos como función,
-  `osrep_cli` y `osrep_dedup`;
+  `osrep_vhash`, `osrep_aes`; para `-m0` a `-m5`, `osrep_v6` y
+  `osrep_dedup`; y para la línea de comandos como función, `osrep_cli` y
+  `osrep_dedup`;
 - `src/c/`: `osrep_lr.c`, `osrep_match.c`, `osrep_vhash_nh.c`,
-  `osrep_crc_native.c` y, solo para `osrep_cli`, `osrep_cdc.c` (no llaman a
+  `osrep_crc_native.c` y, solo para `osrep_v6` y `osrep_cli`, `osrep_cdc.c` (no llaman a
   la libc);
 - `obj/`: esos cinco objetos con el target en el nombre
   (`osrep_lr-win64.o`), para linux-x86_64, linux-x86, linux-arm64, win64 y
@@ -170,6 +203,9 @@ Los conteos son los de 0.0.16 (2026-11-26); 0.1.1 sumó pruebas de `Threads`.
   - el API y el CLI escriben los mismos bytes (7 corpus × 4 juegos de
     parámetros, nativo y referencia) y cada uno decodifica los del otro;
   - un stream v6 se rechaza.
+- `tests/osrep_v6.sh`: lo mismo para `osrep_v6`: 65.914 checks, el peor caso
+  de la cota, cancelación en cada fase, los mismos bytes que el CLI con 8
+  juegos de opciones y los archivos de muestra de v6.
 - `tests/fuzz_v7.sh`: el decoder en su lugar del API corre junto a
   `osrep -d` en cada caso mutado; tienen que dar el mismo veredicto y, si
   aceptan, los mismos bytes (4.000 casos, build con chequeos de rango).
