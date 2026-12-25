@@ -862,6 +862,12 @@ begin
   Say('meta_size=' + IntToStr(Info.MetaSize));
   Say('hash_id=' + IntToStr(Info.HashId));
   Say('hash_size=' + IntToStr(Info.HashSize));
+  if Info.HasLimits then
+  begin
+    Say('max_origsize=' + IntToStr(Info.MaxOrigSize));
+    Say('max_patch_bytes=' + IntToStr(Info.MaxPatchBytes));
+    Say('max_distance=' + IntToStr(Info.MaxDistance));
+  end;
 end;
 
 function DedupChunkerFor(Method: LongInt): TDedupChunker;

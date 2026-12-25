@@ -1,3 +1,4 @@
+# fixtures/v8/draft-1.1 has archives of the draft of 1.1.x, without the limits
 # v8_fixtures.py make OSREP CORPUS_DIR        writes tests/fixtures/v8
 # v8_fixtures.py check CORPUS_DIR OSREP...     every archive decodes to its
 #   input, with each OSREP and with osr_decoder.py
@@ -38,9 +39,10 @@ if sys.argv[1] == 'make':
 else:
     corpus, exes = sys.argv[2], sys.argv[3:]
     n = 0
-    for line in open(FX + '/manifest.tsv'):
+    for d, line in [(d, l) for d in (FX, FX + '/draft-1.1')
+                    for l in open(d + '/manifest.tsv')]:
         sha, name, inp, args = line.rstrip('\n').split('\t')
-        path = FX + '/' + name + '.osr'
+        path = d + '/' + name + '.osr'
         a, want = read(path), read(corpus + '/' + inp)
         assert hashlib.sha256(a).hexdigest() == sha, name + ': sha256'
         for e in exes:
@@ -48,6 +50,7 @@ else:
             r = subprocess.run([e, '-d', path, '-'], check=True, stdout=subprocess.PIPE)
             assert r.stdout == want, (name, e)
         assert osr_decoder.decode(a) == want, name + ': osr_decoder'
+        assert (osr_decoder.Archive(a).limits is None) == (d != FX), name
         n += 1
-    assert n == len(CASES), n
+    assert n == 2 * len(CASES), n
     print(n, 'pinned archives ok')

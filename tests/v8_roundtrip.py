@@ -1,6 +1,7 @@
 # -m7 round trips on inputs with near repeats: the range-checked build and
 # the normal one, this with a tiny cache and 3 threads, must write the same archive.
 import random,subprocess,sys,os,hashlib
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import osr_decoder
 # seed count checked-build normal-build workdir
 seed=int(sys.argv[1]); R=random.Random(seed); EXE={'chk':sys.argv[3],'b1':sys.argv[4]}; W=f'{sys.argv[5]}/rt{seed}'; os.makedirs(W,exist_ok=True)
 def gen():
@@ -25,6 +26,11 @@ for it in range(int(sys.argv[2])):
         assert r.returncode==0,(seed,it,exe,o,r.stderr)
         a=open(W+'/a','rb').read(); h.add(hashlib.md5(a).digest())
     assert len(h)==1,('differs',seed,it,o)
+    ar=osr_decoder.Archive(a) if len(d)<300000 else None
+    if ar:
+        o_,p_,d_=ar.limits; bl=ar.blocks
+        assert o_==max([b[0] for b in bl]+[0]) and d_==max([m[2] for m in ar.matches]+[0]),(seed,it,o,ar.limits)
+        mp=max([b[3]-b[2] for b in bl]+[0]); assert mp<=p_<=mp+3 and (bl or p_==0),(seed,it,o,mp,p_)
     r=subprocess.run([EXE['chk'],'-d',W+'/a',W+'/b'],capture_output=True,text=True); assert r.returncode==0 and open(W+'/b','rb').read()==d,(seed,it,o,r.stderr)
     r=subprocess.run([EXE['chk'],'--verify',W+'/a'],capture_output=True,text=True); assert r.returncode==0,r.stderr
     r=subprocess.run([EXE['chk'],'-d',W+'/a','-'],capture_output=True); assert r.stdout==d

@@ -54,9 +54,11 @@ type
 { turns the matches of the finder (Seeds, in destination order) into those of
   -m7, also in destination order.  Every length is a multiple of Align.  The
   result is the same for any number of threads.  Progress goes to the hooks
-  as pass Pass of Passes. }
+  as pass Pass of Passes.  MaxPatch is the size of the largest patch area of
+  a block of BSize bytes, without padding. }
 procedure NearMatches(Input: TInputCache; var Seeds: TLrMatchArray;
-  MinLen, Align: LongWord; Threads: LongInt; Pass, Passes: LongWord);
+  MinLen, Align: LongWord; Threads: LongInt; Pass, Passes: LongWord;
+  BSize: QWord; out MaxPatch: QWord);
 
 const
   NearDefaultMinMatch = 128;
@@ -900,6 +902,7 @@ type
   end;
 
   TNearJobs = class;
+  TJobKind = (jkSeeds, jkRegions, jkBlocks);
 
   TNearWorker = class
     Jobs: TNearJobs;
@@ -908,6 +911,7 @@ type
     Chooser: TChooser;
     ErrorMsg: string;
     NoMemory: Boolean;
+    MaxPatch: QWord;
     Go, Done: PRTLEvent;
     Thread: TThreadID;
     procedure Work;
@@ -918,9 +922,11 @@ type
     Lock: TRTLCriticalSection;
     HasLock, Quit: Boolean;
     Workers: array of TNearWorker;
-    { the present run: chunks 0 .. Chunks - 1, of seeds or of regions }
+    { the present run: chunks 0 .. Chunks - 1, of seeds or of regions, or
+      blocks }
     Next, Chunks, Failed: LongInt;
-    Regions: Boolean;
+    Kind: TJobKind;
+    BSize: QWord;
     { seeds From .. From + Batch - 1 }
     Seeds: TLrMatchArray;
     From, Batch: SizeInt;
@@ -942,7 +948,9 @@ type
     constructor Create(AInput: TInputCache; MinLen, Align: LongWord;
       Threads: LongInt);
     destructor Destroy; override;
-    procedure Run(AChunks: SizeInt; ARegions: Boolean);
+    procedure Run(AChunks: SizeInt; AKind: TJobKind);
+    { the bytes of the patch area of a block; Seeds has the final matches }
+    function PatchBytes(Input: TInputCache; Block: QWord): QWord;
     procedure ExtendChunk(Input: TInputCache; C: LongInt);
     procedure RegionChunkOf(W: TNearWorker; C: LongInt);
   end;
@@ -958,6 +966,7 @@ end;
 procedure TNearWorker.Work;
 var
   C: LongInt;
+  B: QWord;
 begin
   try
     while Jobs.Failed = 0 do
@@ -965,14 +974,20 @@ begin
       C := InterlockedIncrement(Jobs.Next) - 1;
       if C >= Jobs.Chunks then
         Break;
-      if Jobs.Regions then
+      if Jobs.Kind = jkBlocks then
+      begin
+        B := Jobs.PatchBytes(Input, QWord(C));
+        if B > MaxPatch then
+          MaxPatch := B;
+      end
+      else if Jobs.Kind = jkRegions then
       begin
         Jobs.RegionChunkOf(Self, C);
-        { the calling thread: progress (the second half of the pass), and a
-          chance to cancel }
+        { the calling thread: progress (the third quarter of the pass), and
+          a chance to cancel }
         if Index = 0 then
           OsrepStep(Jobs.Pass, Jobs.Passes, Input.Size div 2 +
-            Jobs.Items[SizeInt(C) * RegionChunk].E div 2, Input.Size);
+            Jobs.Items[SizeInt(C) * RegionChunk].E div 4, Input.Size);
       end
       else
       begin
@@ -1086,7 +1101,7 @@ end;
 
 { every chunk, on all the threads; the first error is raised here once none
   of them is running }
-procedure TNearJobs.Run(AChunks: SizeInt; ARegions: Boolean);
+procedure TNearJobs.Run(AChunks: SizeInt; AKind: TJobKind);
 var
   I, N: SizeInt;
 begin
@@ -1096,7 +1111,7 @@ begin
     raise EOsrepError.Create(3, '-m7: too many repeats');
   Next := 0;
   Chunks := LongInt(AChunks);
-  Regions := ARegions;
+  Kind := AKind;
   Failed := 0;
   N := Length(Workers);
   if AChunks < N then
@@ -1114,6 +1129,87 @@ begin
       raise EOutOfMemory.Create('-m7: ' + Workers[I].ErrorMsg)
     else if Workers[I].ErrorMsg <> '' then
       raise EOsrepError.Create(3, '-m7: ' + Workers[I].ErrorMsg);
+end;
+
+function TNearJobs.PatchBytes(Input: TInputCache; Block: QWord): QWord;
+var
+  A, B: PByte;
+  Lo, Hi, M: SizeInt;
+  BS, BE, Q, QEnd, Dist, Skip, Count, Step: QWord;
+  NA, NB, J, Z, W: SizeInt;
+begin
+  Result := 0;
+  BS := Block * BSize;
+  BE := BS + BSize;
+  if BE > Input.Size then
+    BE := Input.Size;
+  { the first match that ends after BS }
+  Lo := 0;
+  Hi := Length(Seeds);
+  while Lo < Hi do
+  begin
+    M := Lo + (Hi - Lo) div 2;
+    if Seeds[M].Dst + Seeds[M].Len > BS then
+      Hi := M
+    else
+      Lo := M + 1;
+  end;
+  Skip := 0;
+  Count := 0;
+  Step := 0;
+  while (Lo < Length(Seeds)) and (Seeds[Lo].Dst < BE) do
+  begin
+    Dist := Seeds[Lo].Dst - Seeds[Lo].Src;
+    Q := Seeds[Lo].Dst;
+    QEnd := Q + Seeds[Lo].Len;
+    if Q < BS then
+      Q := BS;
+    if QEnd > BE then
+      QEnd := BE;
+    { as AddPatches of the encoder }
+    while Q < QEnd do
+    begin
+      if (Q shr 20 >= Step) and (Workers[0].Input = Input) then
+      begin
+        OsrepStep(Pass, Passes, Input.Size div 4 * 3 + Q div 4, Input.Size);
+        Step := Q shr 20 + 1;
+      end;
+      A := Input.Fwd(Q, NA);
+      B := Input.Fwd(Q - Dist, NB);
+      if NB < NA then
+        NA := NB;
+      if NA > 1 shl 20 then
+        NA := 1 shl 20;
+      if QWord(NA) > QEnd - Q then
+        NA := SizeInt(QEnd - Q);
+      J := 0;
+      while J < NA do
+      begin
+        Z := J;
+        while (J + 8 <= NA) and
+              (unaligned(PQWord(A + J)^) = unaligned(PQWord(B + J)^)) do
+          Inc(J, 8);
+        while (J < NA) and (A[J] = B[J]) do
+          Inc(J);
+        Inc(Skip, QWord(J - Z));
+        if J >= NA then
+          Break;
+        W := 4;
+        if QWord(W) > QEnd - Q - QWord(J) then
+          W := SizeInt(QEnd - Q - QWord(J));
+        if QWord(W) > Dist then
+          W := SizeInt(Dist);
+        Inc(Result, QWord(VarintSize(Skip)) + QWord(W));
+        Skip := 0;
+        Inc(Count);
+        Inc(J, W);
+      end;
+      Inc(Q, QWord(J));
+    end;
+    Inc(Lo);
+  end;
+  if Count > 0 then
+    Inc(Result, QWord(VarintSize(Count)));
 end;
 
 procedure TNearJobs.ExtendChunk(Input: TInputCache; C: LongInt);
@@ -1202,7 +1298,8 @@ begin
 end;
 
 procedure NearMatches(Input: TInputCache; var Seeds: TLrMatchArray;
-  MinLen, Align: LongWord; Threads: LongInt; Pass, Passes: LongWord);
+  MinLen, Align: LongWord; Threads: LongInt; Pass, Passes: LongWord;
+  BSize: QWord; out MaxPatch: QWord);
 var
   R: TRegionArray;
   Heap: array of SizeInt;
@@ -1291,6 +1388,7 @@ var
   end;
 
 begin
+  MaxPatch := 0;
   if Length(Seeds) = 0 then
     Exit;
   OsrepStep(Pass, Passes, 0, Input.Size);
@@ -1360,7 +1458,7 @@ begin
         Jobs.Ahead := 0;
         Jobs.From := I;
         Jobs.Batch := N;
-        Jobs.Run((N + SeedChunk - 1) div SeedChunk, False);
+        Jobs.Run((N + SeedChunk - 1) div SeedChunk, jkSeeds);
       end;
       for J := 0 to N - 1 do
       begin
@@ -1464,7 +1562,7 @@ begin
     { 3. which of them are worth their patches }
     N := (Jobs.ItemCount + RegionChunk - 1) div RegionChunk;
     SetLength(Jobs.Results, N);
-    Jobs.Run(N, True);
+    Jobs.Run(N, jkRegions);
     if Length(Jobs.Workers) = 1 then
     begin
       Joined := Jobs.Workers[0].Chooser.FOut;
@@ -1487,6 +1585,15 @@ begin
           end;
     end;
     Seeds := Joined;
+    Joined := nil;
+
+    { 4. the patches of each block }
+    Jobs.Seeds := Seeds;
+    Jobs.BSize := BSize;
+    Jobs.Run(SizeInt((Input.Size + BSize - 1) div BSize), jkBlocks);
+    for I := 0 to High(Jobs.Workers) do
+      if Jobs.Workers[I].MaxPatch > MaxPatch then
+        MaxPatch := Jobs.Workers[I].MaxPatch;
     OsrepStep(Pass, Passes, Input.Size, Input.Size);
   finally
     Last.Free;

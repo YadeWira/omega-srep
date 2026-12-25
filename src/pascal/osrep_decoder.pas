@@ -63,6 +63,10 @@ type
     { v7: the match table (destination order) and where the blocks start }
     FIsV7: Boolean;    { v7 or v8 }
     FIsV8: Boolean;
+    { v8: the limits it declares (not in the drafts of 1.1.x) }
+    FHasLimits: Boolean;
+    FMaxOrig, FMaxPatch: LongWord;
+    FMaxDist: QWord;
     FBlocksStart: Int64;
     FMatchCount: QWord;
     FMatchBytes: QWord;               { sum of the match lengths }
@@ -98,7 +102,8 @@ type
     constructor CreateFromStream(AStream: TStream; AOwnsStream: Boolean = False);
     destructor Destroy; override;
     procedure ReadInfo(out Info: TArchiveInfo);
-    { v7 and v8: the largest origsize and patch_bytes of the block headers }
+    { v7 and v8: the largest origsize and patch_bytes, from the limits of the
+      archive or, without them, from the block headers }
     procedure LargestBlock(out Orig, Patches: QWord);
     procedure Verify;
     procedure DecodeToStream(OutStream: TStream);
@@ -597,6 +602,7 @@ begin
   if FDataEnd < DataStart then
     DataError('block area ends before it starts');
   FBlocksStart := DataStart;
+  FHasLimits := False;
   if FIsV8 then
     LoadExtensions(DataStart, FDataEnd);
   if FIsV7 then
@@ -613,8 +619,9 @@ begin
 end;
 
 { v8: the extension area, from Pos; Pos ends after it.  Its CRC first, in
-  pieces, then the section headers alone.  No type is defined yet: a critical
-  section, or a flag without a meaning today, is from a newer OSREP. }
+  pieces, then the sections.  The first one has the limits; an empty area is
+  a draft of 1.1.x.  Another critical section, or a flag without a meaning
+  today, is from a newer OSREP. }
 procedure TArchiveReader.LoadExtensions(var Pos: Int64; Limit: Int64);
 var
   Buf: TBytes;
@@ -656,6 +663,23 @@ begin
     N := GetU32LE(Buf, 4);
     if Int64(N) > Stop - P - 8 then
       DataError('an extension section does not fit in its area');
+    if FHasLimits <> (GetU32LE(Buf, 0) and $FFFF <> OsrepExtLimits) then
+      DataError('the limits of the archive are not its first section');
+    if not FHasLimits then
+    begin
+      if (GetU32LE(Buf, 0) <> OsrepExtLimits or (1 shl 16)) or
+         (N <> OsrepExtLimitsSize) then
+        DataError('bad section with the limits of the archive');
+      ReadExact(FStream, Buf[0], OsrepExtLimitsSize, 'extension area');
+      FHasLimits := True;
+      FMaxOrig := GetU32LE(Buf, 0);
+      FMaxPatch := GetU32LE(Buf, 4);
+      FMaxDist := GetU64LE(Buf, 8);
+      if FMaxOrig > OsrepV8MaxBlock then
+        DataError('the archive declares blocks over 256 MiB');
+      Inc(P, 8 + Int64(N));
+      Continue;
+    end;
     if (Buf[2] <> 0) or (Buf[3] <> 0) then
       raise EOsrepVersionError.Create(4, Format('the archive needs a newer ' +
         'OSREP (extension %d)', [LongWord(Buf[0]) + LongWord(Buf[1]) shl 8]));
@@ -678,6 +702,9 @@ begin
   else if QWord(BH.StatSize) >
      2 * QWord(BH.OrigSize - BH.LiteralBytes) + 10 then
     DataError(Format('block %d: too many patch bytes', [I]));
+  if FHasLimits and ((BH.OrigSize > FMaxOrig) or (BH.StatSize > FMaxPatch))
+  then
+    DataError(Format('block %d: over the limits of the archive', [I]));
 end;
 
 { v7 match table: match_count u64, then match_count gaps, lengths and
@@ -756,6 +783,8 @@ begin
   try
     while It.Valid do
     begin
+      if FHasLimits and (It.Dst - It.Src > FMaxDist) then
+        DataError('a match is farther than the limit of the archive');
       Inc(FMatchBytes, It.Len);
       It.Next;
     end;
@@ -2490,6 +2519,16 @@ begin
   LoadHeaderFooter;
   if not FIsV7 then
     raise EOsrepError.Create(2, 'not a v7 or v8 stream');
+  if FHasLimits then
+  begin
+    Orig := FMaxOrig;
+    if Orig > FHeader.OriginalSize then
+      Orig := FHeader.OriginalSize;
+    Patches := 2 * Orig + 10;
+    if Patches > FMaxPatch then
+      Patches := FMaxPatch;
+    Exit;
+  end;
   SetLength(Buf, OsrepBlockHeaderSize);
   Pos := FBlocksStart;
   for I := 1 to FHeader.BlockCount do
@@ -2533,6 +2572,10 @@ begin
   Info.HashId := FHeader.HashId;
   Info.HashSize := FHeader.HashSize;
   Info.Flags := FHeader.Flags;
+  Info.HasLimits := FHasLimits;
+  Info.MaxOrigSize := FMaxOrig;
+  Info.MaxPatchBytes := FMaxPatch;
+  Info.MaxDistance := FMaxDist;
 end;
 
 procedure TArchiveReader.Verify;

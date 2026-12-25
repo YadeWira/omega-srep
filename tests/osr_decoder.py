@@ -151,6 +151,8 @@ class VHash:
 
 DIGESTS = {0: (16, 0), 1: (0, 0), 2: (20, 0), 3: (64, 0), 4: (16, 32), 5: (8, 16)}
 MAX_EXT = 16 << 20
+LIMITS = 1            # section type
+MAX_BLOCK = 256 << 20
 
 
 def varint(b, p, end):
@@ -207,6 +209,7 @@ class Archive:
         need(moff == 0 and msize == 0, 'meta')
         need(stat >= 12, 'table size')
         self.sections = []
+        self.limits = None      # the draft of 1.1.x, and v7
         if self.version == 8:
             p = self.extensions(p, foot - stat)
         need(p + stat <= foot, 'table size')
@@ -227,8 +230,14 @@ class Archive:
             kind, flags, size = struct.unpack_from('<HHI', a, p)
             p += 8
             need(size <= q - p, 'section')
+            if not self.sections:
+                need((kind, flags, size) == (LIMITS, 1, 16), 'limits')
+                self.limits = struct.unpack_from('<IIQ', a, p)
+                need(self.limits[0] <= MAX_BLOCK, 'max_origsize')
+            else:
+                need(kind != LIMITS, 'second limits')
             self.sections.append((kind, flags, a[p:p + size]))
-            if flags:
+            if flags and kind != LIMITS:
                 raise Unsupported('section %d: a newer OSREP wrote this' % kind)
             p += size
         return q + 4
@@ -249,6 +258,7 @@ class Archive:
             dst = at + g
             at = dst + l
             need(l >= 1 and 1 <= d <= dst and at <= self.size, 'match')
+            need(self.limits is None or d <= self.limits[2], 'max_distance')
             self.matches.append((dst, l, d))
 
     def read_blocks(self, p, end, count, blocks_crc):
@@ -261,6 +271,8 @@ class Archive:
             if self.version == 7:
                 need(patch == 0, 'statsize')
             need(patch <= 2 * (orig - lit) + 10, 'patch_bytes')
+            need(self.limits is None or orig <= self.limits[0] and
+                 patch <= self.limits[1], 'over the limits')
             q = p + self.hash_size + patch + lit
             need(q <= end, 'block')
             need(crc32c(a[p:q]) == crc, 'block crc')

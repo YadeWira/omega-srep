@@ -1844,7 +1844,8 @@ var
   PatchHdr: TByteBuffer;
   PatchLen, OutPos, FirstLit, Pad: QWord;
   Passes: LongWord;
-  Ext: array[0..7] of Byte;
+  Ext: array[0..31] of Byte;
+  MaxPatch, MaxDist: QWord;
 
   { the patches of the part of match M that lies in [Q, QEnd), a part of the
     current block }
@@ -1907,6 +1908,7 @@ begin
   Near := Opt.Method = 7;
   Passes := LrPasses(Opt);
   Cache := nil;
+  MaxPatch := 0;
   InSize := QWord(InStream.Size);
 
   MinLen := Opt.MinMatch;
@@ -1915,6 +1917,8 @@ begin
       MinLen := NearDefaultMinMatch
     else
       MinLen := OsrepLrDefaultMinMatch;
+  if Near and (BSize > OsrepV8MaxBlock) then
+    raise EOsrepError.Create(2, '-m7: blocks (-b) of 256 MiB at most');
   if Near and ((Opt.LrShort > 0) or (Opt.LrRep > 0)) then
     raise EOsrepError.Create(2, '-m7 has no settings for a backend');
   if (Opt.LrShort > MinLen) or ((Opt.LrShort > 0) and (Opt.LrShort < 16)) or
@@ -1936,7 +1940,10 @@ begin
     if Near then
     begin
       Cache := TInputCache.Create(InStream, InSize, NearCacheSize);
-      NearMatches(Cache, Matches, MinLen, Opt.Align, LrThreads, 3, Passes);
+      NearMatches(Cache, Matches, MinLen, Opt.Align, LrThreads, 3, Passes,
+        BSize, MaxPatch);
+      if InSize > 0 then
+        Inc(MaxPatch, 3);   { the padding }
     end;
 
     if InSize = 0 then
@@ -1969,9 +1976,21 @@ begin
       OutStream.WriteBuffer(Opt.Seed[0], 32);
     if Near then
     begin
-      { no extensions: the size and the CRC }
-      FillChar(Ext, SizeOf(Ext), 0);
-      PutU32LE(Ext, 4, Crc32CUpdate(0, Ext[0], 4));
+      { one section, critical: the limits of what follows }
+      MaxDist := 0;
+      for I := 0 to High(Matches) do
+        if Matches[I].Dst - Matches[I].Src > MaxDist then
+          MaxDist := Matches[I].Dst - Matches[I].Src;
+      PutU32LE(Ext, 0, 8 + OsrepExtLimitsSize);
+      PutU32LE(Ext, 4, OsrepExtLimits or (1 shl 16));
+      PutU32LE(Ext, 8, OsrepExtLimitsSize);
+      if BSize < InSize then
+        PutU32LE(Ext, 12, LongWord(BSize))
+      else
+        PutU32LE(Ext, 12, LongWord(InSize));
+      PutU32LE(Ext, 16, LongWord(MaxPatch));
+      PutU64LE(Ext, 20, MaxDist);
+      PutU32LE(Ext, 28, Crc32CUpdate(0, Ext[0], 28));
       OutStream.WriteBuffer(Ext[0], SizeOf(Ext));
     end;
 
@@ -2116,9 +2135,9 @@ begin
           Dec(Pad);
         end;
       end;
-      if PatchLen > QWord(High(LongWord)) then
-        raise EOsrepError.Create(3, '-m7: too many differences for one ' +
-          'block; use smaller ones (-b)');
+      if PatchLen > MaxPatch then
+        raise EOsrepError.Create(3, '-m7: the input changed while it was ' +
+          'read, or an internal error (patches)');
       { the payload is the digest, the patches and the literals; its CRC goes in the
         block header before it }
       Crc := 0;

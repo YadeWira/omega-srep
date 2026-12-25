@@ -13,6 +13,9 @@ import osr_decoder as dec8
 from osr_decoder import crc32c
 
 
+M64 = (1 << 64) - 1
+
+
 def vi(v, pad=0):
     o = bytearray()
     while v > 127:
@@ -37,12 +40,21 @@ def section(kind, flags, data, size=None):
                        len(data) if size is None else size) + data
 
 
+def limits(o, p, d, flags=1, size=16, kind=1, more=b''):
+    return section(kind, flags, struct.pack('<IIQ', o, p, d) + more, size)
+
+
 def build(matches, blocks, ext=b'', pad=0, size=None, table=None, ext_size=None,
           ext_crc=None, flags=0, max_match=1 << 20, stat=None, tail=b'',
           count=None, meta=(0, 0), hash_id=1, hash_size=0, seed=b'', version=8,
-          magic=b'OSR8'):
+          magic=b'OSR8', lim=None):
     """matches: [(gap, length, distance)]; blocks: [(origsize, patches,
-    literals)], no digest."""
+    literals)], no digest. lim: the limits section, by default the exact one."""
+    if lim is None:
+        lim = limits(max([b[0] for b in blocks] + [0]),
+                     max([len(b[1]) for b in blocks] + [0]),
+                     min(max([m[2] for m in matches] + [0]), M64))
+    ext = lim + ext
     if table is None:
         table = struct.pack('<Q', len(matches) if count is None else count)
         for c in range(3):
@@ -207,8 +219,33 @@ def named():
     yield 'ext two, same type', build(m, ok, ext=section(7, 0, X) * 2), None
     yield 'ext critical', build(m, ok, ext=section(7, 1, X)), 'unsupported'
     yield 'ext critical, type 0', build(m, ok, ext=section(0, 1, b'')), 'unsupported'
-    yield 'ext non-critical then critical', build(m, ok, ext=section(65535, 0, X) + section(1, 1, X)), 'unsupported'
+    yield 'ext non-critical then critical', build(m, ok, ext=section(65535, 0, X) + section(2, 1, X)), 'unsupported'
     yield 'ext critical then broken', build(m, ok, ext=section(7, 1, X) + b'\0'), 'unsupported'
+    # the limits: this archive needs 24, 0 and 16
+    yield 'limits exact', build(m, ok, lim=limits(24, 0, 16)), None
+    yield 'limits larger', build(m, ok, lim=limits(256 << 20, 0xffffffff, M64)), None
+    yield 'no section (draft of 1.1)', build(m, ok, lim=b''), None
+    yield 'other section, no limits', build(m, ok, lim=section(7, 0, X)), 'corrupt'
+    yield 'critical section, no limits', build(m, ok, lim=section(7, 1, X)), 'corrupt'
+    yield 'limits second', build(m, ok, lim=section(7, 0, X) + limits(24, 0, 16)), 'corrupt'
+    yield 'limits twice', build(m, ok, lim=limits(24, 0, 16) * 2), 'corrupt'
+    yield 'limits again, not critical', build(m, ok, lim=limits(24, 0, 16) + limits(24, 0, 16, 0)), 'corrupt'
+    yield 'limits not critical', build(m, ok, lim=limits(24, 0, 16, 0)), 'corrupt'
+    yield 'limits flags 3', build(m, ok, lim=limits(24, 0, 16, 3)), 'corrupt'
+    yield 'limits size 15', build(m, ok, lim=limits(24, 0, 16, size=15)), 'corrupt'
+    yield 'limits of 17 bytes', build(m, ok, lim=limits(24, 0, 16, size=17, more=b'x')), 'corrupt'
+    yield 'limits of 0 bytes', build(m, ok, lim=section(1, 1, b'')), 'corrupt'
+    yield 'limits cut', build(m, ok, lim=limits(24, 0, 16)[:20]), 'corrupt'
+    yield 'type 257', build(m, ok, lim=limits(24, 0, 16, kind=257)), 'corrupt'
+    yield 'max_origsize - 1', build(m, ok, lim=limits(23, 0, 16)), 'corrupt'
+    yield 'max_origsize 256 MiB + 1', build(m, ok, lim=limits((256 << 20) + 1, 0, 16)), 'corrupt'
+    yield 'max_distance - 1', build(m, ok, lim=limits(24, 0, 15)), 'corrupt'
+    pm = [(24, patches([(0, bytes(4))]), A)]
+    yield 'max_patch_bytes exact', build(m, pm, lim=limits(24, 6, 16)), None
+    yield 'max_patch_bytes - 1', build(m, pm, lim=limits(24, 5, 16)), 'corrupt'
+    yield 'over a limit in the last block', build(m, [(17, b'', A), (0, vi(0), b''), (7, b'', b'')], lim=limits(17, 0, 16)), 'corrupt'
+    yield 'empty input, limits 0', build([], [], lim=limits(0, 0, 0)), b''
+    yield 'limits then critical', build(m, ok, ext=section(2, 1, X)), 'unsupported'
     yield 'ext broken then critical', build(m, ok, ext=section(7, 0, X, 99) + section(7, 1, X)), 'corrupt'
     yield 'ext critical, table broken', build([(16, 8, 17)], ok, ext=section(7, 1, X)), None
     yield 'ext flag 2', build(m, ok, ext=section(7, 2, X)), 'unsupported'
@@ -219,15 +256,15 @@ def named():
     yield 'ext header cut', build(m, ok, ext=b'\7\0\0\0\0\0\0'), 'corrupt'
     yield 'ext crc', build(m, ok, ext=section(7, 0, X), ext_crc=1), 'corrupt'
     yield 'ext_size 0, bad crc', build(m, ok, ext_crc=1), 'corrupt'
-    yield 'ext_size too small', build(m, ok, ext=section(7, 0, X), ext_size=8), 'corrupt'
-    yield 'ext_size into the table', build(m, ok, ext_size=4), 'corrupt'
+    yield 'ext_size too small', build(m, ok, ext=section(7, 0, X), ext_size=32), 'corrupt'
+    yield 'ext_size into the table', build(m, ok, ext_size=28), 'corrupt'
     yield 'ext_size max', build(m, ok, ext_size=0xffffffff), 'corrupt'
     yield 'stat too big by 1', build(m, ok, stat=16), 'corrupt'
     yield 'stat too small by 1', build(m, ok, stat=14), 'corrupt'
     yield 'stat 0', build(m, ok, stat=0), 'corrupt'
     yield 'stat 2^64-8', build(m, ok, stat=(1 << 64) - 8), 'corrupt'
     yield 'gap between ext and table', build(m, ok, table=b'\0' + struct.pack('<Q', 1) + vi(16) + vi(8) + vi(16), stat=15), None
-    big = (16 << 20) - 8
+    big = (16 << 20) - 32
     yield 'ext of 16 MiB', build(m, ok, ext=section(7, 0, bytes(big))), None
     yield 'ext of 16 MiB + 1', build(m, ok, ext=section(7, 0, bytes(big + 1))), 'corrupt'
 
@@ -320,8 +357,14 @@ def main():
             good += compare('valid %d/%d' % (seed, it), a, exes, w, False, out)
             # one thing wrong; what the archive then means is up to dec8
             ms2, bl2 = list(ms), [enc(b, R.choice([0, 0, 1])) for b in bl]
-            k = R.randrange(6)
-            if k == 0:
+            k = R.randrange(7)
+            lim = None
+            if k == 6:          # a limit next to the exact one
+                x = [max(b[0] for b in bl2), max(len(b[1]) for b in bl2),
+                     max(m[2] for m in ms2)]
+                x[R.randrange(3)] += R.choice([-1, 0, 1])
+                lim = limits(*(max(0, v) for v in x))
+            elif k == 0:
                 i = R.randrange(len(ms2))
                 m = list(ms2[i])
                 m[R.randrange(3)] += R.choice([-1, 1, 3])
@@ -345,7 +388,7 @@ def main():
                     bl2[i + 1] = (o2, p2, bytes(l[-1:]) + l2)
                     del l[-1]
                 bl2[i] = (o, bytes(p), bytes(l))
-            a = build(ms2, bl2, ext)
+            a = build(ms2, bl2, ext, lim=lim)
             r = ours(a)
             kinds[r[0] if r[0] == 'ok' else r[1]] = kinds.get(r[0] if r[0] == 'ok' else r[1], 0) + 1
             good += compare('changed %d/%d' % (seed, it), a, exes, w, False)

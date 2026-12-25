@@ -28,6 +28,11 @@ const
     extensions; written by -m7.  DRAFT, not frozen }
   OsrepMagicHeaderV8 = LongWord($3852534F); { "OSR8", little endian }
   OsrepVersionV8        = 8;
+  { the first section of the extension area: the limits (u32 max_origsize, u32
+    max_patch_bytes, u64 max_distance), and the largest max_origsize }
+  OsrepExtLimits        = 1;
+  OsrepExtLimitsSize    = 16;
+  OsrepV8MaxBlock       = 256 shl 20;
   OsrepMaxExtSize       = 16 shl 20;
   OsrepNearBlockSize    = 32 shl 20;   { -m7's default }
 
@@ -97,6 +102,10 @@ type
     HashId: Byte;
     HashSize: Byte;
     Flags: Byte;
+    { v8: what the archive declares.  Not in the drafts of 1.1.x }
+    HasLimits: Boolean;
+    MaxOrigSize, MaxPatchBytes: LongWord;
+    MaxDistance: QWord;
   end;
 
   { a read-only stream over the caller's memory, without a copy }

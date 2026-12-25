@@ -1,20 +1,26 @@
 # The `.osr` v8 format
 
-**DRAFT, not frozen.** `-m7` writes it since 1.1.0. Until this line changes, a
-later version may change the format and not read the archives with the magic
-"OSR8" that exist today. `tests/fixtures/v8/` has archives of the present
-draft.
+**DRAFT, not frozen: the candidate to be frozen.** `-m7` writes it since 1.2.0.
+Until this line changes, a later version may change the format and not read the
+archives with the magic "OSR8" that exist today. `tests/fixtures/v8/` has
+archives of the present draft.
 
-v8 is v7 (`format-v7.md`) plus two things:
+The draft of 1.1.x is the same without the limits (below): its `ext_size` is 0,
+and nothing else tells it apart. A reader may accept it; OSREP does. OSREP 1.1.x
+refuses the archives of this draft with exit code 4 ("needs a newer OSREP").
+
+v8 is v7 (`format-v7.md`) plus three things:
 
 - **Patches.** A match may cover bytes that are not equal to its source; the
   difference is stored in the block.
+- **Limits.** The archive declares, before the data, how large its blocks and
+  patch areas are and how far its matches reach.
 - **Extensions.** A place for later additions, so that they do not need
   another format.
 
-Everything not said here is as in v7. A v8 archive with no extensions and no
-patches differs from the v7 one only in the magic, the version, `header_crc`
-and the 8 bytes of an empty extension area.
+Everything not said here is as in v7. A v8 archive with no patches and no
+extensions but the limits differs from the v7 one only in the magic, the
+version, `header_crc` and the 32 bytes of the extension area.
 
 ## Layout
 
@@ -22,7 +28,7 @@ and the 8 bytes of an empty extension area.
 header (28 bytes)              as v7, with magic "OSR8" and version 8
 seed (seed_size bytes)         as v7
 extension area
-  ext_size         u32   bytes of the sections, 0 if there are none
+  ext_size         u32   bytes of the sections
   sections         ext_size bytes
   ext_crc          u32   CRC-32C of ext_size || sections
 match table (stat_size bytes)  as v7
@@ -48,7 +54,8 @@ size    u32
 data    size bytes
 ```
 
-They follow each other and end exactly at `ext_size`. No type is defined yet.
+They follow each other and end exactly at `ext_size`. Type 1, the limits, is
+the only one defined; it is always there, and always the first.
 
 - A reader that does not know the type of a **critical** section must refuse
   the archive, and so must one that finds a reserved flag set. The archive is
@@ -59,6 +66,29 @@ They follow each other and end exactly at `ext_size`. No type is defined yet.
 
 The CRC of the area comes first, then the sections in order; the first
 problem decides the error.
+
+### Section 1: the limits
+
+`type` is 1, `flags` is 1 (critical) and `size` is 16. With no digest, it starts
+at byte 32 of the archive.
+
+```
+max_origsize      u32   no block has a larger origsize; 268,435,456 at most
+max_patch_bytes   u32   no block has a larger patch_bytes
+max_distance      u64   no match has a larger distance
+```
+
+So **a block has 256 MiB at most**.
+
+They are bounds: an encoder may declare more than what the archive needs. OSREP
+writes the exact `max_origsize` and `max_distance`, and a `max_patch_bytes` up
+to 3 bytes over the largest one, for the padding. With no blocks the three are 0.
+
+A reader knows from them, without going through the archive, the memory for a
+block and its patches, and, if it keeps the last `max_distance` bytes of the
+output, the size of that window. `original_size` is a bound for `max_origsize`
+and `max_distance` too, and `2 * max_origsize + 10` for `max_patch_bytes`: a
+reader takes the smaller, and does not refuse an archive that declares more.
 
 ## Patches
 
@@ -109,28 +139,30 @@ Those of v7, with `patch_bytes` in place of the rule `statsize = 0`, and:
 - an extension area that does not fit before the match table, over 16 MiB, or
   with a wrong `ext_crc`;
 - a section that does not fit in the area;
+- an extension area that does not start with the limits (but see the draft of
+  1.1.x, with `ext_size` = 0), a section of type 1 with other `flags` or `size`,
+  or a second one;
+- `max_origsize` over 268,435,456;
+- a block with an `origsize` or a `patch_bytes`, or a match with a distance, over
+  the declared ones;
 - a critical section of an unknown type, or a reserved flag;
 - `patch_bytes` over `2 * (origsize - literal_bytes) + 10`, which is enough
-  for any patches with minimal varints. Compute it in 64 bits: with large
-  blocks it passes the u32. `patch_bytes` itself has to fit in the u32; an
-  encoder uses smaller blocks, or literals, where it would not;
+  for any patches with minimal varints;
 - a `patch_count` that does not fit in `patch_bytes` (each patch takes 2 bytes
   or more);
 - a skip that leaves no matched byte in the block for its patch;
 - value bytes missing or left over.
 
-`--verify` checks the extension area, the table, every block CRC, the bound of
+`--verify` checks the extension area with the limits, the table, every block CRC, the bound of
 `patch_bytes`, the sizes and the footer. As in v7, it does not rebuild the
 data, and it does not read the patches.
 
 ## Decoder memory (not part of the format)
 
-As in v7, plus the patch area of one block: the largest `patch_bytes`, which
-may be `2 * origsize + 10` in a hostile archive. A decoder that writes in
+As in v7, plus the patch area of one block, up to `max_patch_bytes`. A decoder that writes in
 place, like the embeddable unit, needs that area too.
 
-As in v7, a valid archive of a few hundred bytes can need gigabytes, for a
-large block or for the pages between two distant repeats, and write any
+As in v7, a valid archive of a few hundred bytes can need gigabytes, for the pages between two distant repeats, and write any
 amount. A reader may refuse an archive for its memory or its output size
 (`-M` does, before it writes anything). Use such a limit on archives that are
 not trusted.

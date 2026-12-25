@@ -290,6 +290,7 @@ Memory grows with the input: about 840 MB for 373 MB of input with `--for=xz`,
   disk or network share behind `osrep - out < file`) was taken for its end, and
   the archive had only the data read before it, with exit code 0. It is now
   error 3. Inputs given by name were never affected.
+- **`-m7`** takes blocks (`-b`) of 256 MiB at most; more is error 2 (since 1.2.0).
 - **`--verify` does not rebuild the data**: `-d` can still refuse an archive
   that it accepts.
 - **`-l`, `-c` and `-a`** go up to 2147483647; more is error 2.

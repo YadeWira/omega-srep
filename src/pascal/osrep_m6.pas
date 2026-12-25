@@ -113,7 +113,8 @@ function OsrepM6EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
 function OsrepM6DecMem(Digest: Boolean = False;
   BlockSize: LongWord = OSREP_M6_BLOCK_DEFAULT): QWord;
 
-{ the same for a given stream, v7 or v8, from its block headers }
+{ the same for a given stream: v8 declares it, and for v7 (and the drafts of
+  1.1.x) it goes through the block headers }
 function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
 
 function OsrepM6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
@@ -388,9 +389,9 @@ end;
 
 function OsrepM7Bound(SrcLen: QWord; const P: TOsrepM6Params): QWord;
 begin
-  { and the empty extension area, and up to 3 bytes a block to align the
+  { and the extension area with the limits, and up to 3 bytes a block to align the
     literals }
-  Result := OsrepM6Bound(SrcLen, P) + 8 + 3 * BlockCount(SrcLen, P);
+  Result := OsrepM6Bound(SrcLen, P) + 32 + 3 * BlockCount(SrcLen, P);
 end;
 
 function OsrepM7EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
