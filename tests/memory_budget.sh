@@ -75,6 +75,23 @@ echo "== -mem only sizes the LZ methods =="
 "$BIN" -d "$TMP/m1.osr" "$TMP/m1.out" || fail "-m1 -mem16 decode"
 cmp "$TMP/m1.out" "$CORPUS/zeros.bin" || fail "-m1 -mem16 round-trip"
 
+echo "== where -mem does nothing, a warning says so =="
+for m in 0 1 2 3 4 5 6 7; do
+  "$BIN" "-m$m" "$CORPUS/mixed.bin" "$TMP/plain.osr" || fail "-m$m encode"
+  "$BIN" "-m$m" -mem2gb "$CORPUS/mixed.bin" "$TMP/w.osr" 2>"$TMP/w.err" || \
+    fail "-m$m -mem2gb rc=$?"
+  case $m in
+    3|4|5) [ ! -s "$TMP/w.err" ] || fail "-m$m -mem: $(cat "$TMP/w.err")" ;;
+    *) grep -q "^OSREP: warning: -mem does nothing with -m$m," "$TMP/w.err" || \
+         fail "-m$m -mem: no warning"
+       cmp "$TMP/plain.osr" "$TMP/w.osr" || fail "-m$m -mem changed the archive" ;;
+  esac
+done
+"$BIN" -mem16 "$CORPUS/mixed.bin" "$TMP/w.osr" 2>"$TMP/w.err" || fail "-mem16"
+grep -q 'nothing with -m6,' "$TMP/w.err" || fail "default method: no warning"
+"$BIN" -d -mem2gb "$TMP/w.osr" "$TMP/w.out" 2>"$TMP/w.err" || fail "-d -mem2gb"
+[ ! -s "$TMP/w.err" ] || fail "-d -mem: $(cat "$TMP/w.err")"
+
 echo "== too small a budget is a command line error =="
 set +e
 "$BIN" -m5 -mem1 "$CORPUS/tiny.bin" "$TMP/small.osr" >/dev/null 2>&1

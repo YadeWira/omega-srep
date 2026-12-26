@@ -524,7 +524,7 @@ begin
   Say('  -cN      hash insertion stride (default 1)');
   Say('  -aN[/M]  hash chain depth (default 16)');
   Say('  -tN      encoder threads (default auto, up to 8)');
-  Say('  -memN    encoder memory budget, N is MB (or use kb/mb/gb)');
+  Say('  -memN    memory budget of -m3..-m5, N is MB (or use kb/mb/gb)');
   Say('  --align=N -m6: match lengths are multiples of N (default 16;');
   Say('           1 for plain LZ77 backends such as zpaq -m1)');
   Say('  --for=xz|zstd|zpaq  -m6 tuned for what comes after: xz -9, zstd');
@@ -1278,6 +1278,10 @@ begin
     ApplyLongRangeBackend(EncOptions, Backend, MinMatchArg, AlignArg,
       WindowArg);
   end;
+  { not an error: srep's scripts give -mem with any method }
+  if (EncOptions.MemLimit > 0) and not (EncOptions.Method in [3..5]) then
+    WriteTo(ErrH, Format('OSREP: warning: -mem does nothing with -m%d, only ' +
+      'with -m3 to -m5', [EncOptions.Method]) + LineEnding);
 end;
 
 function TOsrepCli.Run(const Args: array of string): LongInt;

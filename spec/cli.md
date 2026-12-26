@@ -157,7 +157,8 @@ halves it, to 64 KiB at the least, until 8 threads fit in the budget. It then
 runs as many threads as fit. The block does not depend on `-t`, so the
 archive does not either. A budget too small for one thread with a 64 KiB
 block is an error (2). It counts the tables of `-m3` to `-m5`, not the input
-that `-dup` holds. It has no effect with the other methods.
+that `-dup` holds. It has no effect with the other methods: a warning on stderr
+says so since 1.3.2, and the exit code is still 0.
 
 ## Decoder options
 
