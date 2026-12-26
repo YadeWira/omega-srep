@@ -1,6 +1,0 @@
-15bcf41b57914a33dc36a45b0303c23a2e102ae762db968eb98f11efbc31921d	empty-m7	empty.bin	-m7
-3e0aca118598173decfdee94e543f8eb92715dc58143d5fc817b5ec65d8b9e3a	text-m7	text.bin	-m7
-7a2ec0dcaa8f9bba565d37a233c0d2faffaa5fd7abb678610af63b9fc577cfae	tiny-m7-l32	tiny.bin	-m7 -l32
-79c25c7a3e9125c81f6db8b1d14dfc2e424a53bf861187103d68c940121b2df2	zeros-m7-hashnone	zeros.bin	-m7 -hash-
-b428a557b0b571048a23e02c1132399bd826f0f701c32417376ff8c178d1ba45	nversions-m7	nversions.bin	-m7
-f3b54ee9da10da0118721e7d2a2e7b781fd1ea6ba803100bf5fc38ffe438a2b6	nversions-m7-l32-a1-b5000b	nversions.bin	-m7 -l32 --align=1 -b5000b

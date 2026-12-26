@@ -69,10 +69,7 @@ enum {
 
 typedef struct osrep_options {
   uint32_t struct_size;   /* sizeof(osrep_options), or 0 */
-  int32_t  method;        /* 0 = default (3), 1..7 = -m1..-m7. 7 (API 4) is
-                             EXPERIMENTAL: it writes format v8, a draft that
-                             a later version may not read; keep the
-                             originals */
+  int32_t  method;        /* 0 = default (3), 1..7 = -m1..-m7. 7 since API 4 */
   int32_t  format;        /* 0 = the method's own: v7 for method 6, v8 for
                              method 7, v6 for the others */
   int32_t  dedup;         /* 0 = off, 1 = -dup (CDC + DUPR meta); ignored
@@ -103,7 +100,7 @@ typedef struct osrep_options {
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 
-/* "OSREP 1.2.0" */
+/* "OSREP 1.3.0" */
 const char *OSREP_CALL osrep_version(void);
 
 /* The OSREP_API_VERSION the library was built with (since API 3). */

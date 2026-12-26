@@ -1,7 +1,7 @@
 # Formato v8: borrador para aprobar (2026-12-24)
 
 **Este documento quedó como historia.** Lo que se implementó está en
-`spec/format-v8.md` (un borrador también, `-m7`): coincidencias aproximadas y
+`spec/format-v8.md` (congelado en la 1.3.0, `-m7`): coincidencias aproximadas y
 extensiones, sin filtros ni la tabla al final.
 
 **No es normativo.** v6 y v7 siguen congelados y

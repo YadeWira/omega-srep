@@ -1,5 +1,5 @@
-{ osrep_m6: OSREP's long-range methods (-m6, stream format v7; and -m7, v8,
-  experimental) for programs that embed them, memory to memory.  MIT.
+{ osrep_m6: OSREP's long-range methods (-m6, stream format v7; and -m7, v8)
+  for programs that embed them, memory to memory.  MIT.
 
   The stream is a standard .osr v7 (spec/format-v7.md): the CLI decodes what
   this unit writes and the other way round.  The encoder reads the input in
@@ -113,16 +113,15 @@ function OsrepM6EncMem(SrcLen: QWord; const P: TOsrepM6Params): QWord;
 function OsrepM6DecMem(Digest: Boolean = False;
   BlockSize: LongWord = OSREP_M6_BLOCK_DEFAULT): QWord;
 
-{ the same for a given stream: v8 declares it, and for v7 (and the drafts of
-  1.1.x) it goes through the block headers }
+{ the same for a given stream: v8 declares it, and for v7 it goes
+  through the block headers }
 function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
 
 function OsrepM6Encode(Src: PByte; SrcLen: QWord; Dst: PByte; DstCap: QWord;
   out DstLen: QWord; const P: TOsrepM6Params): LongInt;
 
 { -m7: repeats with changes inside, for versions of the same program or
-  file.  EXPERIMENTAL: it writes the stream format v8, a draft
-  (spec/format-v8.md); keep the originals.  The same record, with ShortLen and
+  file, in the stream format v8 (spec/format-v8.md).  The same record, with ShortLen and
   RepLen 0, and the rest as in OsrepM6Encode, but:
   - when the differences would make the stream larger than OsrepM7Bound,
     which no real file is known to do, it writes a v7 stream; progress then

@@ -66,7 +66,7 @@ type
     { v7: the match table (destination order) and where the blocks start }
     FIsV7: Boolean;    { v7 or v8 }
     FIsV8: Boolean;
-    { v8: the limits it declares (not in the drafts of 1.1.x) }
+    { v8: the limits it declares }
     FHasLimits: Boolean;
     FMaxOrig, FMaxPatch: LongWord;
     FMaxDist: QWord;
@@ -621,14 +621,13 @@ begin
     DataError('block count does not fit in the block area');
 end;
 
-{ v8: the extension area, from Pos; Pos ends after it.  Its CRC first, in
-  pieces, then the sections.  The first one has the limits; an empty area is
-  a draft of 1.1.x.  Another critical section, or a flag without a meaning
-  today, is from a newer OSREP. }
+{ v8: the extension area, from Pos; Pos ends after it.  Its CRC first, then
+  the sections.  The first one has the limits.  Another critical section, or a
+  flag without a meaning today, is from a newer OSREP. }
 procedure TArchiveReader.LoadExtensions(var Pos: Int64; Limit: Int64);
 var
   Buf: TBytes;
-  Size, Left, N, Crc: LongWord;
+  Size, N, Crc: LongWord;
   P, Stop: Int64;
 begin
   if Limit - Pos < 8 then
@@ -640,21 +639,18 @@ begin
   if (Size > OsrepMaxExtSize) or (Int64(Size) > Limit - Pos - 8) then
     DataError('bad size of the extension area');
   Crc := Crc32CUpdate(0, Buf[0], 4);
-  Left := Size;
-  if Left > 0 then
-    SetLength(Buf, 65536);
-  while Left > 0 do
+  SetLength(Buf, Size + 32);
+  if Size > 0 then
   begin
-    N := Left;
-    if N > 65536 then
-      N := 65536;
-    ReadExact(FStream, Buf[0], SizeInt(N), 'extension area');
-    Crc := Crc32CUpdate(Crc, Buf[0], PtrUInt(N));
-    Dec(Left, N);
+    ReadExact(FStream, Buf[0], SizeInt(Size), 'extension area');
+    Crc := Crc32CUpdate(Crc, Buf[0], PtrUInt(Size));
   end;
   ReadExact(FStream, Buf[0], 4, 'extension area');
   if GetU32LE(Buf, 0) <> Crc then
     DataError('extension area CRC mismatch');
+  if Size = 0 then
+    DataError('the archive does not declare its limits (OSREP 1.1 wrote ' +
+      'drafts of v8 like this: OSREP 1.2.0 reads them)');
   P := Pos + 4;
   Stop := P + Int64(Size);
   while P < Stop do

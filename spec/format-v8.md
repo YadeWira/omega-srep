@@ -1,13 +1,18 @@
 # The `.osr` v8 format
 
-**DRAFT, not frozen: the candidate to be frozen.** `-m7` writes it since 1.2.0.
-Until this line changes, a later version may change the format and not read the
-archives with the magic "OSR8" that exist today. `tests/fixtures/v8/` has
-archives of the present draft.
+**Normative. Frozen in OSREP 1.3.0 (2026-12-25).** v8 is what `-m7` writes.
+`-d`, `--verify`, `-i`, `libosrep` and the embeddable unit `osrep_m6.pas` read
+it.
 
-The draft of 1.1.x is the same without the limits (below): its `ext_size` is 0,
-and nothing else tells it apart. A reader may accept it; OSREP does. OSREP 1.1.x
-refuses the archives of this draft with exit code 4 ("needs a newer OSREP").
+Every later reader must decode the archives in `tests/fixtures/v8/` to the
+same bytes (their sha256 are in its `manifest.tsv`). An incompatible change
+takes a critical extension section, or another version number and another
+magic. What the encoder chooses may change without touching the format.
+
+OSREP 1.2.0 already wrote this format: its `-m7` archives are v8. OSREP 1.1.0 to
+1.1.2 wrote a draft with the same magic and an empty extension area (`ext_size` =
+0). **A draft is not v8 and a reader refuses it.** OSREP 1.1.x and 1.2.0 read
+the drafts.
 
 v8 is v7 (`format-v7.md`) plus three things:
 
@@ -28,7 +33,7 @@ version, `header_crc` and the 32 bytes of the extension area.
 header (28 bytes)              as v7, with magic "OSR8" and version 8
 seed (seed_size bytes)         as v7
 extension area
-  ext_size         u32   bytes of the sections
+  ext_size         u32   bytes of the sections, 24 to 65,536
   sections         ext_size bytes
   ext_crc          u32   CRC-32C of ext_size || sections
 match table (stat_size bytes)  as v7
@@ -62,7 +67,7 @@ the only one defined; it is always there, and always the first.
   not damaged: a newer OSREP wrote it, and the message should say so (exit
   code 4; `OSREP_E_VERSION` in `libosrep`, `OSREP_M6_E_VERSION` in the unit).
 - A reader ignores the other sections that it does not know.
-- `ext_size` is 16 MiB (16,777,216) at most.
+- `ext_size` is 65,536 at most, and 24 at least: the limits.
 
 The CRC of the area comes first, then the sections in order; the first
 problem decides the error. In each section: that it fits in the area, then the
@@ -81,7 +86,8 @@ max_patch_bytes   u32   no block has a larger patch_bytes
 max_distance      u64   no match has a larger distance
 ```
 
-So **a block has 256 MiB at most**.
+So **a block has 256 MiB at most**, and its patch area 536,870,922 bytes at
+most (`2 * 268,435,456 + 10`, see the rejection rules).
 
 They are bounds: an encoder may declare more than what the archive needs. OSREP
 writes the exact `max_origsize` and `max_distance`, and a `max_patch_bytes` up
@@ -139,12 +145,11 @@ first literal of a block, modulo 4, is the one it has in the input.
 
 Those of v7, with `patch_bytes` in place of the rule `statsize = 0`, and:
 
-- an extension area that does not fit before the match table, over 16 MiB, or
-  with a wrong `ext_crc`;
+- an extension area that does not fit before the match table, over 65,536
+  bytes, or with a wrong `ext_crc`;
 - a section that does not fit in the area;
-- an extension area that does not start with the limits (but see the draft of
-  1.1.x, with `ext_size` = 0), a section of type 1 that is not critical or has other `size`,
-  or a second one;
+- an extension area that is empty or does not start with the limits, a section
+  of type 1 that is not critical or has another `size`, or a second one;
 - `max_origsize` over 268,435,456;
 - a block with an `origsize` or a `patch_bytes`, or a match with a distance, over
   the declared ones;

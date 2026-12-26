@@ -150,7 +150,7 @@ class VHash:
 # Containers
 
 DIGESTS = {0: (16, 0), 1: (0, 0), 2: (20, 0), 3: (64, 0), 4: (16, 32), 5: (8, 16)}
-MAX_EXT = 16 << 20
+MAX_EXT = 64 << 10
 LIMITS = 1            # section type
 MAX_BLOCK = 256 << 20
 
@@ -209,7 +209,7 @@ class Archive:
         need(moff == 0 and msize == 0, 'meta')
         need(stat >= 12, 'table size')
         self.sections = []
-        self.limits = None      # the draft of 1.1.x, and v7
+        self.limits = None      # v7
         if self.version == 8:
             p = self.extensions(p, foot - stat)
         need(p + stat <= foot, 'table size')
@@ -240,6 +240,7 @@ class Archive:
                 need(kind != LIMITS, 'second limits')
             self.sections.append((kind, flags, a[p:p + size]))
             p += size
+        need(self.sections, 'no limits')
         return q + 4
 
     def table(self, p, end):

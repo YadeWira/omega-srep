@@ -224,7 +224,7 @@ def named():
     # the limits: this archive needs 24, 0 and 16
     yield 'limits exact', build(m, ok, lim=limits(24, 0, 16)), None
     yield 'limits larger', build(m, ok, lim=limits(256 << 20, 0xffffffff, M64)), None
-    yield 'no section (draft of 1.1)', build(m, ok, lim=b''), None
+    yield 'no section (draft of 1.1)', build(m, ok, lim=b''), 'corrupt'
     yield 'other section, no limits', build(m, ok, lim=section(7, 0, X)), 'corrupt'
     yield 'critical section, no limits', build(m, ok, lim=section(7, 1, X)), 'unsupported'
     yield 'limits second', build(m, ok, lim=section(7, 0, X) + limits(24, 0, 16)), 'corrupt'
@@ -264,9 +264,9 @@ def named():
     yield 'stat 0', build(m, ok, stat=0), 'corrupt'
     yield 'stat 2^64-8', build(m, ok, stat=(1 << 64) - 8), 'corrupt'
     yield 'gap between ext and table', build(m, ok, table=b'\0' + struct.pack('<Q', 1) + vi(16) + vi(8) + vi(16), stat=15), None
-    big = (16 << 20) - 32
-    yield 'ext of 16 MiB', build(m, ok, ext=section(7, 0, bytes(big))), None
-    yield 'ext of 16 MiB + 1', build(m, ok, ext=section(7, 0, bytes(big + 1))), 'corrupt'
+    big = (64 << 10) - 32
+    yield 'ext of 64 KiB', build(m, ok, ext=section(7, 0, bytes(big))), None
+    yield 'ext of 64 KiB + 1', build(m, ok, ext=section(7, 0, bytes(big + 1))), 'corrupt'
 
 
 def random_case(R):

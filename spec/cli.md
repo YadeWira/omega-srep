@@ -83,7 +83,7 @@ osrep --help | -h
 | `-m4` | as `-m3`, with one-byte lazy matching | v6 |
 | `-m5` | as `-m4`, with twice the `-a` depth (at most 256) | v6 |
 | `-m6` | long range: repeats at any distance in the input | v7 |
-| `-m7` | as `-m6`, and repeats with changes inside. **Experimental**, since 1.1.0 | v8, a draft |
+| `-m7` | as `-m6`, and repeats with changes inside. Since 1.1.0 | v8 |
 
 **Default: `-m6`.** With `-dup` and no method it is `-m3`.
 
@@ -105,9 +105,10 @@ not write or read SREP's containers.
   behind it. It keeps a repeat with changes only when that is estimated to end
   smaller after the backend, so the `.osr` itself may be larger than that of
   `-m6`: compare the final sizes. `-l64` finds a little more, for about 25 %
-  more time and up to twice the memory. Without a backend use `-m6`. **The
-  format v8 is a draft** (`format-v8.md`): a later version may not read its
-  archives, and 1.0.x does not. Keep the originals.
+  more time and up to twice the memory. Without a backend use `-m6`. Its
+  format, v8, is frozen since 1.3.0 (`format-v8.md`). It is read by 1.2.0 and
+  later; the `-m7` archives of 1.1.x were a draft, which only 1.1.x and 1.2.0
+  read (later versions: error 4).
 
 ## Encoder options
 

@@ -51,9 +51,6 @@ fecha y versión en `docs/scoreboard.md`.
 
 ## Para una 1.x
 
-- Congelar el formato v8 (`spec/format-v8.md`), cuando lo prueben ytool y loly.
-  Wira aprobó el diseño el 2026-12-25, con `-l128` como valor por defecto de
-  `-m7`. La 1.1.0 lo lleva como experimental.
 - `-m6` más rápido y con menos memoria: SREP sigue siendo más rápido
   (`docs/benchmarks.md`).
 - Comentarios de loly y PArc sobre la API; ytool probó la 0.2.1 sin fallos.
@@ -62,9 +59,12 @@ fecha y versión en `docs/scoreboard.md`.
 
 - La promesa de estabilidad de la serie 1.x es la del README, *Stability*. No
   incluye que dos versiones escriban los mismos bytes.
-- El formato v8 queda para una 1.x (`docs/format-v8-draft.md`); la 1.0.0 no lo
-  espera.
-- v6 y v7 quedan congelados, y toda la serie 1.x los lee.
+- El formato v8 (`spec/format-v8.md`, `-m7`) salió como borrador en la 1.1.0 y
+  quedó **congelado en la 1.3.0** (2026-12-25), después de que lo probaran ytool
+  y loly. `-m7` usa `-l128` por defecto. Los borradores de la 1.1.x se dejaron de
+  leer, por decisión de Wira.
+- v6 y v7 quedan congelados, y toda la serie 1.x los lee; v8 también, desde la
+  1.3.0.
 - `libosrep` entra en la promesa de estabilidad de la 1.0.0, después de probarla
   en la 0.2.0.
 

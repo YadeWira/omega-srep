@@ -25,7 +25,7 @@ const
   OsrepVersionV7        = 7;
 
   { v8 (spec/format-v8.md): v7 with patches in the matches and a place for
-    extensions; written by -m7.  DRAFT, not frozen }
+    extensions; written by -m7 }
   OsrepMagicHeaderV8 = LongWord($3852534F); { "OSR8", little endian }
   OsrepVersionV8        = 8;
   { the first section of the extension area: the limits (u32 max_origsize, u32
@@ -33,11 +33,11 @@ const
   OsrepExtLimits        = 1;
   OsrepExtLimitsSize    = 16;
   OsrepV8MaxBlock       = 256 shl 20;
-  OsrepMaxExtSize       = 16 shl 20;
+  OsrepMaxExtSize       = 64 shl 10;
   OsrepNearBlockSize    = 32 shl 20;   { -m7's default }
 
   { the product version, not the format version }
-  OsrepProductVersion   = '1.2.0';
+  OsrepProductVersion   = '1.3.0';
   OsrepProductDate      = '2026-12-25';
 
   OsrepHeaderSize       = 28;
@@ -102,7 +102,7 @@ type
     HashId: Byte;
     HashSize: Byte;
     Flags: Byte;
-    { v8: what the archive declares.  Not in the drafts of 1.1.x }
+    { v8: what the archive declares }
     HasLimits: Boolean;
     MaxOrigSize, MaxPatchBytes: LongWord;
     MaxDistance: QWord;

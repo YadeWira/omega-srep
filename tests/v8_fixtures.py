@@ -1,9 +1,11 @@
-# fixtures/v8/draft-1.1 has archives of the draft of 1.1.x, without the limits
-# v8_fixtures.py make OSREP CORPUS_DIR        writes tests/fixtures/v8
+# The archives of tests/fixtures/v8 are frozen: do not write them again.
+# v8_fixtures.py make OSREP CORPUS_DIR        how they were written
+# v8_fixtures.py section                      and tiny-m7-section.osr
 # v8_fixtures.py check CORPUS_DIR OSREP...     every archive decodes to its
 #   input, with each OSREP and with osr_decoder.py
 import hashlib
 import os
+import struct
 import subprocess
 import sys
 
@@ -36,13 +38,25 @@ if sys.argv[1] == 'make':
                            check=True)
             m.write('\t'.join((hashlib.sha256(read(out)).hexdigest(), name, inp, args)) + '\n')
             print(name, os.path.getsize(out))
+elif sys.argv[1] == 'section':
+    a = read(FX + '/tiny-m7-l32.osr')
+    p = 28 + 32
+    n, = struct.unpack_from('<I', a, p)
+    more = b'a later OSREP'
+    ext = a[p + 4:p + 4 + n] + struct.pack('<HHI', 1000, 0, len(more)) + more
+    ext = struct.pack('<I', len(ext)) + ext
+    b = a[:p] + ext + struct.pack('<I', osr_decoder.crc32c(ext)) + a[p + 8 + n:]
+    with open(FX + '/tiny-m7-section.osr', 'wb') as f:
+        f.write(b)
+    with open(FX + '/manifest.tsv', 'a') as m:
+        m.write('\t'.join((hashlib.sha256(b).hexdigest(), 'tiny-m7-section',
+                           'tiny.bin', '(section)')) + '\n')
 else:
     corpus, exes = sys.argv[2], sys.argv[3:]
     n = 0
-    for d, line in [(d, l) for d in (FX, FX + '/draft-1.1')
-                    for l in open(d + '/manifest.tsv')]:
+    for line in open(FX + '/manifest.tsv'):
         sha, name, inp, args = line.rstrip('\n').split('\t')
-        path = d + '/' + name + '.osr'
+        path = FX + '/' + name + '.osr'
         a, want = read(path), read(corpus + '/' + inp)
         assert hashlib.sha256(a).hexdigest() == sha, name + ': sha256'
         for e in exes:
@@ -50,7 +64,6 @@ else:
             r = subprocess.run([e, '-d', path, '-'], check=True, stdout=subprocess.PIPE)
             assert r.stdout == want, (name, e)
         assert osr_decoder.decode(a) == want, name + ': osr_decoder'
-        assert (osr_decoder.Archive(a).limits is None) == (d != FX), name
         n += 1
-    assert n == 2 * len(CASES), n
+    assert n == len(CASES) + 1, n
     print(n, 'pinned archives ok')

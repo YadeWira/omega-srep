@@ -59,7 +59,7 @@ P.Window := DictSize;      { el diccionario real de lzma, si no es 64 MiB }
 P.ShortLen := 128;         { menos memoria y menos CPU; ahorra menos }
 ```
 
-## `-m7`: repeticiones con cambios (1.1.0, experimental)
+## `-m7`: repeticiones con cambios (1.1.0)
 
 ```pascal
 OsrepM7ParamsDefault(P);          { -l128, --align=16, bloques de 32 MiB }
@@ -69,8 +69,9 @@ R := OsrepM6DecMemOf(Stream, StreamLen, Mem);       { memoria para descomprimir 
 R := OsrepM6Decode(Stream, StreamLen, Out, Orig);   { la misma de siempre }
 ```
 
-- **El formato v8 es un borrador:** una versión posterior podría no leer estos
-  streams. No lo uses para guardar datos sin conservar los originales.
+- **El formato v8 está congelado desde la 1.3.0:** toda la serie 1.x lee estos
+  streams. Los de la 1.1.x eran un borrador y ya no se leen
+  (`OSREP_M6_E_DATA`); la 1.2.0 los lee.
 - Usa el mismo registro, con `ShortLen` y `RepLen` en 0 (si no,
   `OSREP_M6_E_ARG`). Los bytes son los de `osrep -m7` con los mismos parámetros.
 - El stream puede ser mayor que el de `-m6`; lo que baja es el tamaño después

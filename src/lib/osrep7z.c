@@ -378,6 +378,6 @@ HRESULT osrep7z_GetModuleProp(uint32_t prop, propvariant_t *v) {
   if (!v) return E_INVALIDARG;
   v->vt = VT_EMPTY;
   if (prop == M_INTERFACE_TYPE) { v->vt = VT_UI4; v->v.u32 = 0; }
-  else if (prop == M_VERSION) { v->vt = VT_UI4; v->v.u32 = 10200; } /* major * 10000 + minor * 100 + patch: OSREP 1.2.0 */
+  else if (prop == M_VERSION) { v->vt = VT_UI4; v->v.u32 = 10300; } /* major * 10000 + minor * 100 + patch: OSREP 1.3.0 */
   return S_OK;
 }

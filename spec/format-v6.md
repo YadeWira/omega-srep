@@ -1,13 +1,13 @@
 # The `.osr` v6 format
 
 **Normative.** This describes the v6 container as OSREP writes and reads it
-(checked against 1.0.0). OSREP has two frozen formats of its own, and a draft:
+(checked against 1.0.0). OSREP has three formats of its own, all frozen:
 
 | format | magic | written by | spec |
 |---|---|---|---|
 | v6 | `OSR6` | `-m0`..`-m5`, `-dup`, and `libosrep`'s `osrep_compress*()` with methods 1 to 5 | this file and `payload.md` |
 | v7 | `OSR7` | `-m6`, the default of the command line | `format-v7.md` |
-| v8 | `OSR8` | `-m7`; **draft** | `format-v8.md` |
+| v8 | `OSR8` | `-m7` | `format-v8.md` |
 
 Every reader in OSREP reads all of them, except the embeddable `-m6` unit
 (`osrep_m6.pas`), which reads v7 and v8 only. v7 takes the header, the seed, the
@@ -282,8 +282,7 @@ cover it. The match lengths of the whole archive may add up to at most 4 times
 whole block. `tests/hostile.sh` and `tests/fuzz_v6.sh` test these limits.
 
 Another `OSR` magic with a higher digit (`OSR9`) means a newer OSREP wrote the
-archive, not that it is damaged. To 1.0.x that is also `OSR8` (`format-v8.md`,
-a draft).
+archive, not that it is damaged. To 1.0.x that is also `OSR8` (`format-v8.md`).
 
 ## 4. What an encoder must do
 

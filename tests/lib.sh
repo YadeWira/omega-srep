@@ -110,7 +110,7 @@ for name in text mixed zeros random tiny; do
   done
 done
 
-echo "== method 7 == the CLI's -m7 (v8, draft), and read back =="
+echo "== method 7 == the CLI's -m7 (v8), and read back =="
 python3 - "$TMP/near.bin" <<'PY'
 import random, sys
 r = random.Random(6); a = r.randbytes(1500000); out = bytearray(a)

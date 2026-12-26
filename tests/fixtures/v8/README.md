@@ -1,10 +1,12 @@
-# Archives of the v8 draft
+# Pinned archives of format v8
 
-Written by the 1.2.0 encoder (`-m7`, `--seed=7`). `draft-1.1/` has the same ones
-written by 1.1.0, whose draft had no limits: OSREP still reads them. **The format is a draft**
-(`spec/format-v8.md`): if it changes before it is frozen, these are made
-again. `tests/v8_near.sh` checks that they still decode.
+**Frozen** with the format (`spec/format-v8.md`, OSREP 1.3.0): every later
+reader must decode them to the same bytes. `tests/v8_near.sh` checks it. Do not
+make them again; new cases may be added.
 
-`manifest.tsv` is `sha256 <TAB> id <TAB> input <TAB> args`. The inputs come
-from `tests/gen_corpus.sh` and `inputs.py`. `nversions` has patches; with
-5,000-byte blocks its matches and their patches cross blocks.
+`manifest.tsv` is `sha256 <TAB> id <TAB> input <TAB> args`. Written by the 1.2.0
+encoder with `--seed=7`, except `tiny-m7-section`: it is `tiny-m7-l32` with
+one more extension section, not critical and of an unknown type (`v8_fixtures.py
+section`), which a reader ignores. The inputs come from `tests/gen_corpus.sh` and
+`inputs.py`. `nversions` has patches; with 5,000-byte blocks its matches and
+their patches cross blocks.

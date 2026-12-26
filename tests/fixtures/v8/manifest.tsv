@@ -4,3 +4,4 @@ fd1358ecd4f2707fd16a8fa8824b7caf87bf8c7c5a09d8e1ac81d35a07832f7f	empty-m7	empty.
 f72ede2db51e3e653281a8c3222620c45119f389e1955c8f53350e6688bdc0dd	zeros-m7-hashnone	zeros.bin	-m7 -hash-
 d99bab2fb2a00fe5ddeb7e00c4051bc32373686c14139a8dbfbf2d9a7ee2e9b9	nversions-m7	nversions.bin	-m7
 0bccf2d1fe503af8a3ae7d957c9483e82480433ec88da07d47f823bd9dff0127	nversions-m7-l32-a1-b5000b	nversions.bin	-m7 -l32 --align=1 -b5000b
+8b1442fbb8a28ffd5198058ea07d3a768b8a1c1779ecc1b1267b2317fbbcc5ee	tiny-m7-section	tiny.bin	(section)

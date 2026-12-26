@@ -1,6 +1,6 @@
 # OSREP como librería para proyectos externos
 
-**Estado: OSREP 1.2.0, revisado el 2026-12-25.** Las secciones 2, 2.1, 3 y
+**Estado: OSREP 1.3.0, revisado el 2026-12-25.** Las secciones 2, 2.1, 3 y
 4.0 describen lo que hay; lo marcado como plan es del 2026-11-10 y no está
 hecho. La ABI es **estable desde la 1.0.0** para toda la serie 1.x: las
 funciones, los códigos de error y la forma de `osrep_options` no cambian; solo se
@@ -77,8 +77,7 @@ en 1.0.0, además de `osrep_run` (§2.1) y las seis funciones de 7-Zip.
 
 **Formatos:** `osrep_compress*` escribe v6 con los métodos 1 a 5 y v7 con el
 6, el default de la CLI (desde la API 3, en 0.2.0). El método 7 (API 4, desde
-1.1.0) es **experimental** y escribe v8, un borrador que una versión posterior
-podría no leer. `osrep_decompress*` lee los tres.
+1.1.0) escribe v8, congelado desde la 1.3.0. `osrep_decompress*` lee los tres.
 
 Con el método 7 pon `block_size` en 0: así usa 32 MiB, y
 `osrep_options_default()` deja 8 MiB. No combina con `dedup` ni con `backend`.
@@ -124,7 +123,7 @@ typedef struct osrep_options {
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
-const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.2.0" */
+const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.3.0" */
 int OSREP_CALL osrep_api_version(void);           /* desde la API 3 */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
@@ -235,7 +234,7 @@ misma forma que `srep_run`:
 ```c
 int osrep_run(int argc, char **argv, intptr_t in_handle,
               intptr_t out_handle, intptr_t err_handle);
-const char *osrep_version(void);   /* "OSREP 1.2.0" */
+const char *osrep_version(void);   /* "OSREP 1.3.0" */
 ```
 
 - `argv[0]` es el nombre del programa ("osrep") y el resto son los

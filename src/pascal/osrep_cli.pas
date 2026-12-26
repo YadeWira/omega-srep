@@ -514,7 +514,7 @@ begin
   Say('  osrep --version');
   Say('methods: -m6 long range, format v7 (default); -m0..-m5 block LZ, v6');
   Say('         -m7 as -m6, and repeats with changes inside (versions of a');
-  Say('         program); format v8, EXPERIMENTAL: not frozen yet');
+  Say('         program); format v8');
   Say('encode options:');
   Say('  -bN      block size, N MB, or with kb/mb/gb, or bytes with b');
   Say('           (default 8mb, 32mb with -m7; at least 4kb)');
