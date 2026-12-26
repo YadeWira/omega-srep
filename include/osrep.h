@@ -3,8 +3,9 @@
    OSREP is an LZ77 preprocessor: the .osr stream holds matches and
    literals, not entropy-coded data, and a backend (zpaq-std, an archiver)
    does the final compression. osrep_compress*() write the v6 format
-   (spec/format-v6.md), or v7 (spec/format-v7.md) with method 6, the command
-   line's default; osrep_decompress*() read both. The library does not add a container of its own.
+   (spec/format-v6.md), v7 (spec/format-v7.md) with method 6, the command
+   line's default, or v8 (spec/format-v8.md) with method 7;
+   osrep_decompress*() read the three. The library does not add a container of its own.
 
    Two functions are enough for the common case:
 
@@ -47,7 +48,7 @@ enum {
   OSREP_E_IO = 3,          /* a read or write failed */
   OSREP_E_ARG = 4,         /* a null pointer or a bad option */
   OSREP_E_VERSION = 5,     /* written by a newer OSREP (this library reads
-                              v6 and v7) */
+                              v6, v7 and v8) */
   OSREP_E_NOT_TAKEN = 6,   /* reserved: OSREP takes any bytes, so it is not
                               returned by this release */
   OSREP_E_UNSUPPORTED = 7  /* an option, a method or an archive's digest type

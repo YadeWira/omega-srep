@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 1.1.2. The library
+**Normative.** This describes the command line of OSREP 1.3.0. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -44,7 +44,7 @@ osrep --help | -h
 
 ### Input rules
 
-- **The input is already an `.osr`** (v6 or v7, by its first four bytes, also
+- **The input is already an `.osr`** (v6, v7 or v8, by its first four bytes, also
   on stdin): error 2, unless `--recompress` is given.
 - **The input changes while it is compressed** (its size or modification time
   differs at the end): error 3, and the output is deleted.
@@ -153,7 +153,7 @@ that `-dup` holds. It has no effect with the other methods.
 limit for decoding. `-mem<N>` with `-d` or `--verify` means the same, as in
 srep; `-M` wins if both are given.
 
-- An archive that needs more is refused with exit code 3. v7 is measured
+- An archive that needs more is refused with exit code 3. v7 and v8 are measured
   before anything is written. v6 stops at the first block or window that
   passes the limit, so stdout may already have data.
 - It counts the decoding buffers: the kept pages, the window and the block.
@@ -218,16 +218,22 @@ stat_size=N
 meta_size=N
 hash_id=N
 hash_size=N
+max_origsize=N
+max_patch_bytes=N
+max_distance=N
 ```
 
-- The first line has the format of the archive, `OSREP v6` or `OSREP v7`. Up
+- The first line has the format of the archive, `OSREP v6`, `OSREP v7`
+  or `OSREP v8`. Up
   to 0.1.3 it was always `OSREP v6`.
 - `max_match` is the header field where OSREP writes its block size.
 - `restored_size` appears only in archives with a dup meta. It is the size of
   the input, and `original_size` is then that of the deduplicated body.
 - `stat_size` is the size of the match records (v6) or of the match table
-  (v7).
-- `-i` checks the header, the footer and, in v7, the match table. It does not
+  (v7 and v8).
+- `max_origsize`, `max_patch_bytes` and `max_distance` appear only for v8: the
+  limits that the archive declares (`format-v8.md`).
+- `-i` checks the header, the footer and, in v7 and v8, the match table. It does not
   read the blocks.
 
 ## Exit codes

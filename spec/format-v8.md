@@ -67,13 +67,16 @@ the only one defined; it is always there, and always the first.
   not damaged: a newer OSREP wrote it, and the message should say so (exit
   code 4; `OSREP_E_VERSION` in `libosrep`, `OSREP_M6_E_VERSION` in the unit).
 - A reader ignores the other sections that it does not know.
-- `ext_size` is 65,536 at most, and 24 at least: the limits.
+- `ext_size` is 65,536 at most. A reader checks that before it reads the area.
+  With the limits it is 24 at least, but that is not a check of its own: a
+  shorter area breaks one of the rules below, and that one gives the error.
 
 The CRC of the area comes first, then the sections in order; the first
 problem decides the error. In each section: that it fits in the area, then the
 reserved flags and the critical types, then the rules of the limits. So a
 critical section of a newer OSREP is "needs a newer OSREP" also before the
-limits, and a reserved flag also on them.
+limits, and a reserved flag also on them. The order between this area and the
+other parts of the archive is not fixed.
 
 ### Section 1: the limits
 

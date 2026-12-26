@@ -88,7 +88,7 @@ Con el método 7 pon `block_size` en 0: así usa 32 MiB, y
 
 enum {
     OSREP_OK = 0,
-    OSREP_E_DATA = 1,        /* dañado, truncado o no es OSR6 ni OSR7 */
+    OSREP_E_DATA = 1,        /* dañado, truncado o no es OSR6, OSR7 ni OSR8 */
     OSREP_E_MEMORY = 2,      /* sin memoria, o sobre max_output */
     OSREP_E_IO = 3,          /* falló una lectura/escritura */
     OSREP_E_ARG = 4,         /* puntero nulo u opción inválida */
@@ -101,20 +101,21 @@ enum {
 typedef struct osrep_options {
     uint32_t struct_size;   /* sizeof(osrep_options), o 0 */
     int32_t  method;        /* 0 = default (-m3), 1..7 = -m1..-m7 */
-    int32_t  format;        /* 0 = el del método: v7 con 6, v6 con el resto */
+    int32_t  format;        /* 0 = el del método: v7 con 6, v8 con 7, v6 con
+                               el resto */
     int32_t  dedup;         /* 0 = off, 1 = -dup */
     int32_t  threads;       /* hilos del encoder: 0 = uno por CPU, hasta 8;
                                osrep_options_default pone 1 */
     uint64_t seed;          /* 0 = default determinista; si no, esa semilla */
-    uint64_t block_size;    /* 0 = 8 MiB */
+    uint64_t block_size;    /* 0 = 8 MiB; 32 MiB con el método 7 */
     uint64_t max_output;    /* descompresión: 0 = sin tope extra */
     int32_t  min_match;     /* 0 = 4; método 6: menos de 32 (también el
-                               default, 4) es 512 */
+                               default, 4) es 512; método 7: igual, 128 */
     int32_t  chain_depth;   /* 0 = 16 */
     int32_t  stride;        /* 0 = 1 */
     int32_t  digest;        /* -1 = default, 0 = ninguno (-hash-),
                                1 = VHASH-128 */
-    int32_t  align;         /* método 6: 0 = 16, hasta 4096 (API 3; antes
+    int32_t  align;         /* métodos 6 y 7: 0 = 16, hasta 4096 (API 3; antes
                                era reserved[0]) */
     int32_t  backend;       /* método 6 (--for): 0 = ninguno, 1 = xz, 2 = zstd,
                                3 = zpaq (OSREP_BACKEND_*) */
@@ -450,7 +451,7 @@ cc -O2 -Iinclude src/lib/test_lib.c -Lbuild/lib -losrep -o test_lib
   `max_output` también para `-dup`, validación de `reserved`, errores de
   E/S, `threads` en el encoder, `osrep_run` (0.0.19) y Windows x86/x64.
 - Falta: `filter_encode`/`filter_decode`, `compress_into`/`compress_bound`,
-  `-m6` en `osrep_compress`, Linux ARM64, la estática y pkg-config/CMake.
+  Linux ARM64, la estática y pkg-config/CMake.
 - ABI: `nm` de símbolos, versión, `struct_size`, test de compatibilidad.
 - Hilos: dos llamadas concurrentes; `last_error` por hilo.
 

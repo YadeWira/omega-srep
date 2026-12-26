@@ -2,8 +2,8 @@
 
 **Normative. Frozen in OSREP 0.0.15 (2026-11-16).** v7 is what `-m6` writes,
 the long-range method and the default of the command line. `-d`, `--verify`,
-`-i`, `libosrep` and the embeddable unit `osrep_m6.pas` read it. The other
-methods write v6 (`format-v6.md`).
+`-i`, `libosrep` and the embeddable unit `osrep_m6.pas` read it. `-m7`
+writes v8 (`format-v8.md`) and the other methods v6 (`format-v6.md`).
 
 Every later reader must decode the archives in `tests/fixtures/v7/` to the
 same bytes (their sha256 are in its `manifest.tsv`). An incompatible change
