@@ -28,7 +28,8 @@ archives are byte for byte those of 1.3.0, with every method.
 - **A damaged list of chunks in a `-dup` archive is reported as damage.** The
   Pascal unit could say `OSREP_M6_E_DST` ("not the original size"), and
   `osrep -i` and `OsrepV6OrigSize` could give a false size: they did not check
-  the CRC of the list. Decoding did check it, so no wrong data came out.
+  the CRC of the list. Decoding did check it and always
+  ended with an error.
 
 ## Platforms
 
