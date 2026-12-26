@@ -50,6 +50,16 @@ for o in ([], ['-b64kb'], ['-b5000b', '-l64', '--align=1'], ['-hash-', '-l32']):
     a = open(w + '/e.osr', 'rb').read()
     assert osr_decoder.decode(a) == d, o
     assert len(a) < len(d) * .5, (o, len(a))
+# nearly equal records: up to 1.3.1 the repeats under 512 bytes were dropped
+# and more than half of this input ended as literals
+R = random.Random(5); rec = R.randbytes(700); d = bytearray()
+while len(d) < 6000000:
+    r = bytearray(rec); r[R.randrange(700)] = R.randrange(256); d += r
+open(w + '/e', 'wb').write(d)
+subprocess.run([w + '/n/osrep', '-m7', w + '/e', w + '/e.osr'], check=True)
+a = open(w + '/e.osr', 'rb').read()
+assert osr_decoder.decode(a) == d
+assert len(a) < len(d) * .25, ('records', len(a))
 PY
 echo "== pinned archives, and the build without C =="
 bash tests/gen_corpus.sh "$W/fx" > "$W/g.log" 2>&1 || { tail "$W/g.log"; echo FAIL; exit 1; }

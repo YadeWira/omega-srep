@@ -105,7 +105,7 @@ typedef struct osrep_options {
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 
-/* "OSREP 1.3.1" */
+/* "OSREP 1.3.2" */
 const char *OSREP_CALL osrep_version(void);
 
 /* The OSREP_API_VERSION the library was built with (since API 3). */

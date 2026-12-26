@@ -87,7 +87,7 @@ const
   { equal bytes that a near region needs, and the exact runs that are kept
     from a region that is not worth its patches }
   MinEqual = 256;
-  MinExactRun = 512;
+  MinExactRun = 256;
   { patches must cost this percent of the literals, or less }
   GatePercent = 80;
   GateChunk = 1 shl 20;
