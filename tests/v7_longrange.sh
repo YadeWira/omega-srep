@@ -170,6 +170,17 @@ done
 echo "== --max-distance: no match from further back =="
 python3 "$ROOT/tests/max_distance.py" "$TMP" "$NAT/osrep" "$REF/osrep" || fail "max_distance.py"
 
+echo "== sizes: a bare hexadecimal number is megabytes too =="
+for p in "--max-distance=10:--max-distance=0xa" "--max-distance=27:--max-distance=0x1bmb" \
+         "-b10:-b0xA" "--for=xz --window=15:--for=xz --window=0xf"; do
+  # shellcheck disable=SC2086
+  "$NAT/osrep" -m6 ${p%%:*} "$TMP/two.bin" "$TMP/h1.osr" || fail "$p"
+  # shellcheck disable=SC2086
+  "$NAT/osrep" -m6 ${p#*:} "$TMP/two.bin" "$TMP/h2.osr" || fail "$p"
+  cmp "$TMP/h1.osr" "$TMP/h2.osr" || fail "$p: other bytes"
+done
+"$NAT/osrep" -d -M0xf "$TMP/h1.osr" - | cmp - "$TMP/two.bin" || fail "-M0xf"
+
 echo "== --for: the newest and the longest repeat keep their own starts =="
 # with -Co, a source after its destination stops the encoder
 fpc -Mobjfpc -O2 -Sh -Co -Cr -Fu"$ROOT/src/pascal" -Fo"$NAT" -FU"$NAT/uco" \

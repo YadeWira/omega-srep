@@ -31,6 +31,11 @@ archives are byte for byte those of 1.3.0, with every method.
   the CRC of the list. Decoding did check it and always
   ended with an error.
 
+- **Sizes where a bare number is MB** (`-b`, `-M`, `-mem`, `--window`) took a
+  hexadecimal number that ends in a letter, such as `0xa`, as bytes.
+- The stream functions of the `osrep_m6` unit say `OSREP_M6_E_VERSION` for a
+  damaged v6 stream too, as those in memory do.
+
 ## Platforms
 
 Linux x86_64, x86 and ARM64; Windows x64 and x86, from XP SP3 on. **macOS

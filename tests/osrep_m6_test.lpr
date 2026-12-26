@@ -487,6 +487,7 @@ var
   Info: TOsrepM6Info;
   R, M, V: LongInt;
   Mem, Free: QWord;
+  A: TMemoryStream;
 begin
   Src := MakeInput(3, 100000, 5);
   SetLength(Src, 1000000);       { a repeat 700,000 bytes back }
@@ -538,6 +539,25 @@ begin
   S[3] := Ord('6');
   Check((OsrepM6Info(@S[0], Length(S), Info) = OSREP_M6_E_VERSION) and
     (Info.DecodeMem = 0), 'info of a v6 stream');
+  { damaged too (its header CRC): it is still of the other unit }
+  A := TMemoryStream.Create;
+  A.WriteBuffer(S[0], Length(S));
+  A.Position := 0;
+  Check((OsrepM6InfoStream(A, Info) = OSREP_M6_E_VERSION) and
+    (OsrepM6OrigSizeStream(A, Mem) = OSREP_M6_E_VERSION) and
+    (A.Position = 0), 'a damaged v6 stream');
+  A.Free;
+  S[3] := Ord('8');
+  { an error leaves nothing in the record }
+  for M := 0 to 3000 do
+  begin
+    S[M] := S[M] xor 1;
+    if (OsrepM6Info(@S[0], Length(S), Info) <> OSREP_M6_OK) and
+       ((Info.MaxBlock or Info.MaxPatches or Info.OrigSize or
+         Info.DecodeMem) <> 0) then
+      Check(False, Format('info of a damaged stream, byte %d', [M]));
+    S[M] := S[M] xor 1;
+  end;
   Check(OsrepM6Info(@S[0], 20, Info) <> OSREP_M6_OK, 'info of a cut stream');
   Check(OsrepM6InfoStream(nil, Info) = OSREP_M6_E_ARG, 'info of nil');
 end;

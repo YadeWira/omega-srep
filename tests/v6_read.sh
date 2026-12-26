@@ -229,7 +229,7 @@ cli_err() { # cli_err <expected message> <args...>
 cli_err 'unknown option: -temp' -tempx "$S/z.bin" "$S/o.osr"
 cli_err 'unknown option: -lzma' -lzma "$S/z.bin" "$S/o.osr"
 cli_err 'invalid -t thread count: -t4x' -t4x "$S/z.bin" "$S/o.osr"
-cli_err 'only one method (-m0..-m6) can be given' -m3 -m6 "$S/z.bin" "$S/o.osr"
+cli_err 'only one method (-m0..-m7) can be given' -m3 -m6 "$S/z.bin" "$S/o.osr"
 cli_err 'only one mode can be selected' -d -m6 "$S/z.bin" "$S/o.osr"
 cli_err '--temp: not a directory' -temp="$S/nope" "$S/z.bin" "$S/o.osr"
 [ ! -e "$S/o.osr" ] || fail "a refused command line left o.osr"

@@ -113,7 +113,8 @@ not write or read SREP's containers.
 ## Encoder options
 
 Sizes take `k`/`kb`, `m`/`mb`, `g`/`gb` (powers of 1024, any case) or `b` for
-bytes. Numbers are decimal, or hexadecimal with `0x`. `-t`, `-b`, `-l`, `-c`
+bytes. Numbers are decimal, or hexadecimal with `0x`; a final `b` is always the
+suffix (`0x1b` is 1 byte, `0x1bmb` is 27 MB). `-t`, `-b`, `-l`, `-c`
 and `-a` are recognised only when a digit follows the letter.
 
 | option | default | meaning |
@@ -143,7 +144,8 @@ the repeats in parallel.
 
 **Distance limit.** With `--max-distance` a reader never needs more than that
 much of the output it already wrote. `-d` to a pipe then takes less memory:
-at most about the limit, two blocks and the patches of one. It does not
+at most about the limit, two blocks, the patches of one, and 8 MB for each GiB
+of the original (130 MB at most). It does not
 change what the encoder takes, and repeats that are further away are lost: on
 700 MB with several versions of large programs, 64 MB took the memory to decode
 from 211 to 23 MB and the archive from 326 to 623 MB. It is error 2 with the

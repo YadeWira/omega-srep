@@ -642,6 +642,8 @@ begin
     R.Free;
     S.Free;
   end;
+  if Result <> OSREP_M6_OK then
+    Info := Default(TOsrepM6Info);
 end;
 
 function OsrepM6Decode(Src: PByte; SrcLen: QWord; Dst: PByte;
@@ -683,6 +685,22 @@ begin
   end;
 end;
 
+{ IsV6 of a stream at its start, where it is left }
+function IsV6Stream(S: TStream): Boolean;
+var
+  Head: array[0..4] of Byte;
+  N, K: LongInt;
+begin
+  N := 0;
+  repeat
+    K := S.Read(Head[N], SizeOf(Head) - N);
+    if K > 0 then
+      Inc(N, K);
+  until (K <= 0) or (N = SizeOf(Head));
+  S.Position := 0;
+  Result := IsV6(@Head[0], N);
+end;
+
 function ReadStream(Src, Dst: TStream; DstLen, MaxMem: QWord;
   out OrigLen: QWord; Info: POsrepM6Info = nil): LongInt;
 var
@@ -712,10 +730,15 @@ begin
       S := TOsrepSource.Create(Src);
       R := TArchiveReader.CreateFromStream(S, False);
       R.MemLimit := MaxMem;
+      if IsV6Stream(S) then
+      begin
+        LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
+        Exit(OSREP_M6_E_VERSION);
+      end;
       R.ReadInfo(Head);
       if not (R.Header.Version in [OsrepVersionV7, OsrepVersionV8]) then
       begin
-        LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
+        LastErr := 'not a v7 or v8 stream';
         Exit(OSREP_M6_E_VERSION);
       end;
       OrigLen := R.Header.OriginalSize;
