@@ -38,8 +38,9 @@ extern "C" {
 #define OSREP_CALL
 #endif
 
-#define OSREP_API_VERSION 4   /* 2: osrep_run(); 3: method 6, align, backend,
-                                 osrep_api_version(); 4: method 7 */
+#define OSREP_API_VERSION 5   /* 2: osrep_run(); 3: method 6, align, backend,
+                                 osrep_api_version(); 4: method 7;
+                                 5: max_distance_mb */
 
 enum {
   OSREP_OK = 0,
@@ -96,12 +97,15 @@ typedef struct osrep_options {
                              that compresses the archive afterwards */
   uint32_t window_mb;     /* its dictionary in MiB (--window), with xz and
                              zstd: 0 = 64 and 128 */
-  uint32_t reserved[5];   /* must be zero */
+  uint32_t max_distance_mb; /* methods 6 and 7 (--max-distance): no repeat
+                             from further back, in MiB; 0 = no limit. API 5;
+                             it was reserved[0] */
+  uint32_t reserved[4];   /* must be zero */
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
 
-/* "OSREP 1.3.0" */
+/* "OSREP 1.3.1" */
 const char *OSREP_CALL osrep_version(void);
 
 /* The OSREP_API_VERSION the library was built with (since API 3). */

@@ -14,7 +14,7 @@ uses
   SysUtils, Classes, osrep_format, osrep_encoder, osrep_decoder, osrep_dedup;
 
 const
-  OsrepApiVersion = 4;
+  OsrepApiVersion = 5;
 
   { osrep.h error codes }
   OsrepOk = 0;
@@ -54,6 +54,7 @@ type
       MinMatch under 32 and Align 0 are then the backend's own }
     Backend: LongInt;
     WindowMB: LongWord;     { --window: 0 = 64 for xz, 128 for zstd }
+    MaxDistanceMB: LongWord;  { methods 6 and 7: 0 = no limit }
   end;
 
 function DefaultOsrepOptions: TOsrepOptions;
@@ -94,6 +95,7 @@ begin
   Result.Align := 0;
   Result.Backend := 0;
   Result.WindowMB := 0;
+  Result.MaxDistanceMB := 0;
 end;
 
 function DedupChunkerFor(Method: LongInt): TDedupChunker;
@@ -135,6 +137,9 @@ begin
   if Encoding and (Opt.WindowMB <> 0) and not (Opt.Backend in [1, 2]) then
     raise EOsrepApiError.Create(OsrepEArg,
       'window_mb goes with the backends xz and zstd');
+  if Encoding and (Opt.MaxDistanceMB <> 0) and not (Opt.Method in [6, 7]) then
+    raise EOsrepApiError.Create(OsrepEArg,
+      'max_distance_mb goes with methods 6 and 7');
   if Opt.Align > 4096 then
     raise EOsrepApiError.Create(OsrepEArg,
       Format('invalid align value %d (up to 4096)', [Opt.Align]));
@@ -182,6 +187,7 @@ begin
   if Opt.Backend <> 0 then
     ApplyLongRangeBackend(Result, BackendNames[Opt.Backend],
       MinMatchFor(Opt.MinMatch), Opt.Align, QWord(Opt.WindowMB) shl 20);
+  Result.MaxDistance := QWord(Opt.MaxDistanceMB) shl 20;
   if Opt.Digest >= 0 then
     Result.UseHash := Opt.Digest <> 0;
 end;

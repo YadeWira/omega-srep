@@ -1,6 +1,6 @@
 # OSREP como librería para proyectos externos
 
-**Estado: OSREP 1.3.0, revisado el 2026-12-25.** Las secciones 2, 2.1, 3 y
+**Estado: OSREP 1.3.1, revisado el 2026-12-26.** Las secciones 2, 2.1, 3 y
 4.0 describen lo que hay; lo marcado como plan es del 2026-11-10 y no está
 hecho. La ABI es **estable desde la 1.0.0** para toda la serie 1.x: las
 funciones, los códigos de error y la forma de `osrep_options` no cambian; solo se
@@ -83,8 +83,9 @@ Con el método 7 pon `block_size` en 0: así usa 32 MiB, y
 `osrep_options_default()` deja 8 MiB. No combina con `dedup` ni con `backend`.
 
 ```c
-#define OSREP_API_VERSION 4   /* 2: osrep_run(); 3: método 6, align, backend,
-                                 osrep_api_version(); 4: método 7 */
+#define OSREP_API_VERSION 5   /* 2: osrep_run(); 3: método 6, align, backend,
+                                 osrep_api_version(); 4: método 7;
+                                 5: max_distance_mb */
 
 enum {
     OSREP_OK = 0,
@@ -120,11 +121,13 @@ typedef struct osrep_options {
     int32_t  backend;       /* método 6 (--for): 0 = ninguno, 1 = xz, 2 = zstd,
                                3 = zpaq (OSREP_BACKEND_*) */
     uint32_t window_mb;     /* --window, en MiB, con xz y zstd: 0 = 64 y 128 */
-    uint32_t reserved[5];   /* debe ir en cero */
+    uint32_t max_distance_mb; /* métodos 6 y 7 (--max-distance), en MiB:
+                               0 = sin límite (API 5; antes era reserved[0]) */
+    uint32_t reserved[4];   /* debe ir en cero */
 } osrep_options;
 
 void OSREP_CALL osrep_options_default(osrep_options *o);
-const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.3.0" */
+const char *OSREP_CALL osrep_version(void);       /* "OSREP 1.3.1" */
 int OSREP_CALL osrep_api_version(void);           /* desde la API 3 */
 const char *OSREP_CALL osrep_last_error(void);    /* thread-local */
 
@@ -235,7 +238,7 @@ misma forma que `srep_run`:
 ```c
 int osrep_run(int argc, char **argv, intptr_t in_handle,
               intptr_t out_handle, intptr_t err_handle);
-const char *osrep_version(void);   /* "OSREP 1.3.0" */
+const char *osrep_version(void);   /* "OSREP 1.3.1" */
 ```
 
 - `argv[0]` es el nombre del programa ("osrep") y el resto son los

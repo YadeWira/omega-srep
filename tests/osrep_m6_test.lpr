@@ -98,6 +98,15 @@ begin
   Result := OsrepM6DecodeStream(A, B, Len, MaxMem);
 end;
 
+function StreamMem(A: TStream; out Mem: QWord; out Exact: Boolean): LongInt;
+var
+  Info: TOsrepM6Info;
+begin
+  Result := OsrepM6InfoStream(A, Info);
+  Mem := Info.DecodeStreamMem;
+  Exact := Info.Version = 7;   { v8 may declare more than there is }
+end;
+
 function OtherSize(A: TStream; out Len: QWord): LongInt;
 begin
   Result := OsrepV6OrigSizeStream(A, Len);
@@ -470,6 +479,69 @@ begin
     (Pos('v6', OsrepM6LastError) = 0), 'v9: ' + OsrepM6LastError);
 end;
 
+{ MaxDistance, and what OsrepM6Info says }
+procedure InfoTest;
+var
+  P: TOsrepM6Params;
+  Src, S, D: TBytes;
+  Info: TOsrepM6Info;
+  R, M, V: LongInt;
+  Mem, Free: QWord;
+begin
+  Src := MakeInput(3, 100000, 5);
+  SetLength(Src, 1000000);       { a repeat 700,000 bytes back }
+  Move(MakeInput(1, 600000, 9)[0], Src[100000], 600000);
+  Move(Src[0], Src[700000], 100000);
+  Move(MakeInput(1, 200000, 10)[0], Src[800000], 200000);
+  for M := 6 to 7 do
+  begin
+    Free := 0;
+    for V := 0 to 3 do
+    begin
+      if M = 7 then
+        OsrepM7ParamsDefault(P)
+      else
+        OsrepM6ParamsDefault(P);
+      P.BlockSize := 1 shl 16;
+      P.Digest := True;
+      case V of
+        1: P.MaxDistance := 700000;
+        2: P.MaxDistance := 699999;
+        3: P.MaxDistance := 1;
+      end;
+      S := nil;
+      SetLength(S, OsrepM7Bound(Length(Src), P));
+      if M = 7 then
+        R := OsrepM7Encode(@Src[0], Length(Src), @S[0], Length(S), Mem, P)
+      else
+        R := OsrepM6Encode(@Src[0], Length(Src), @S[0], Length(S), Mem, P);
+      Check(R = OSREP_M6_OK, 'MaxDistance: encode');
+      SetLength(S, Mem);
+      D := Decode(S, R);
+      Check((R = OSREP_M6_OK) and Same(D, Src), 'MaxDistance: round trip');
+      Check(OsrepM6Info(@S[0], Length(S), Info) = OSREP_M6_OK, 'info');
+      Check((Info.Version = M + 1) and (Info.OrigSize = 1000000) and
+        (Info.BlockCount = 16) and (Info.MaxBlock = 65536) and
+        ((M = 7) or (Info.MaxPatches = 0)), 'info: values');
+      Check((OsrepM6DecMemOf(@S[0], Length(S), Mem) = OSREP_M6_OK) and
+        (Mem = Info.DecodeMem), 'info: DecodeMem');
+      case V of
+        0: Free := Info.MaxDistance;
+        1: Check(Info.MaxDistance = Free, 'MaxDistance that is just enough');
+      else
+        Check(Info.MaxDistance <= P.MaxDistance, Format('MaxDistance %d: %d',
+          [P.MaxDistance, Info.MaxDistance]));
+      end;
+    end;
+    Check(Free = 700000, Format('info: the longest distance is %d', [Free]));
+  end;
+  S[3] := Ord('6');
+  Check((OsrepM6Info(@S[0], Length(S), Info) = OSREP_M6_E_VERSION) and
+    (Info.DecodeMem = 0), 'info of a v6 stream');
+  Check(OsrepM6Info(@S[0], 20, Info) <> OSREP_M6_OK, 'info of a cut stream');
+  Check(OsrepM6InfoStream(nil, Info) = OSREP_M6_E_ARG, 'info of nil');
+end;
+
 procedure StreamTest;
 var
   P: TOsrepM6Params;
@@ -483,6 +555,7 @@ begin
   P.BlockSize := 1 shl 16;
   S := Encode(D, P, R);
   StreamErrors(S, D, '-m6');
+  InfoTest;
 end;
 
 procedure SelfTest;

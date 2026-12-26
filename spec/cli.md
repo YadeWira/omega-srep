@@ -1,6 +1,6 @@
 # The `osrep` command line
 
-**Normative.** This describes the command line of OSREP 1.3.0. The library
+**Normative.** This describes the command line of OSREP 1.3.1. The library
 function `osrep_run()` and the Pascal unit `osrep_cli.pas` are the same code,
 so all of it holds for them, except where it says "the program".
 
@@ -127,6 +127,7 @@ and `-a` are recognised only when a digit follows the letter.
 | `--align=<N>` | 16 | `-m6`, `-m7`: match lengths are multiples of N (1 to 4096) |
 | `--for=<xz\|zstd\|zpaq>` | off | `-m6` tuned for the program that comes after; see below (since 0.2.0) |
 | `--window=<size>` | 64mb, 128mb | the dictionary of that xz, or of that zstd; a bare number is MB |
+| `--max-distance=<size>` | no limit | `-m6`, `-m7`: no repeat from further back than this; a bare number is MB (since 1.3.1) |
 | `--seed=<N>` | 0 | number the digest's seed is made from |
 | `-hash-` | | no digest; also `-hash=none` |
 | `-hash=<name>` | `vhash` | `vhash`, `vmac` and `on` are VHASH-128; `none` and `-` are no digest |
@@ -139,6 +140,15 @@ and `-a` are recognised only when a digit follows the letter.
 `-m5` encode whole blocks at the same time. `-m6` hashes the input in
 parallel and picks the matches on one thread; `-m7` also extends and prices
 the repeats in parallel.
+
+**Distance limit.** With `--max-distance` a reader never needs more than that
+much of the output it already wrote. `-d` to a pipe then takes less memory:
+at most about the limit, two blocks and the patches of one. It does not
+change what the encoder takes, and repeats that are further away are lost: on
+700 MB with several versions of large programs, 64 MB took the memory to decode
+from 211 to 23 MB and the archive from 326 to 623 MB. It is error 2 with the
+other methods, whose repeats stay in a block. `-i` shows the longest distance of
+a v8 archive.
 
 **Memory budget.** `-mem` rounds the block size down to a power of two and
 halves it, to 64 KiB at the least, until 8 threads fit in the budget. It then

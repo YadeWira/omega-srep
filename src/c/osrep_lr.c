@@ -63,6 +63,7 @@ typedef int (*osrep_lr_far_fn)(void *ctx, uint64_t src, uint64_t dst);
 typedef struct {
   uint64_t n;
   uint64_t buf_cap;
+  uint64_t max_dist;      /* 0 = off; no match from further back */
   const uint8_t *mem;     /* the whole input, or NULL to use `read` */
   osrep_lr_read_fn read;  /* returns 0 when it filled all `len` bytes */
   osrep_lr_emit_fn emit;  /* returns 0 to go on */
@@ -734,6 +735,9 @@ int osrep_lr_feed(void *state, const uint64_t *rec, uint64_t count) {
         if (lr_tag(b, w) != tag) continue;
         p = (uint64_t)(b[2u + w] - 1u) * step;
         if (p >= q) continue;
+        /* the bucket has the newest first, so what is left out is what the
+           other ways would be; extending does not change the distance */
+        if (pr->max_dist && q - p > pr->max_dist) continue;
         /* keep the cursor window on q: most sources are near it */
         if (!pr->mem && !lr_cursor(io, q, win)) return io->err;
         fl = lr_fwd(io, p, q, n - q);

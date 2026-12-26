@@ -132,6 +132,7 @@ type
     procedure WriteTo(H: THandle; const S: string);
     procedure Say(const S: string);
     procedure CmdError(const Msg: string);
+    procedure ParseMegabytes(const Name, A: string; out N: QWord);
     procedure Usage;
     function NewStdinStream: TStream;
     function OpenArchiveReader(const Name: string;
@@ -531,6 +532,8 @@ begin
   Say('           memory; with xz and zstd, -lN is its shortest match (32;');
   Say('           -l64 and -l128 take less memory)');
   Say('  --window=N  the dictionary of that xz (default 64mb) or zstd (128mb)');
+  Say('  --max-distance=N  -m6, -m7: repeats from N MB back at most (or use');
+  Say('           kb/mb/gb): less memory to decode to a pipe');
   Say('  --seed=N deterministic VHASH seed');
   Say('  -hash-   no per-block digest');
   Say('  -dup     deduplicate before encoding');
@@ -953,6 +956,24 @@ begin
   {$endif}
 end;
 
+{ --name=N: a size, where a bare number is megabytes }
+procedure TOsrepCli.ParseMegabytes(const Name, A: string; out N: QWord);
+var
+  Rest: string;
+begin
+  Rest := Copy(A, Length(Name) + 2, MaxInt);
+  if (Rest = '') or not ParseSize(Rest, N) or (N = 0) then
+    CmdError('invalid ' + Name + ' size: ' + A);
+  if Rest[Length(Rest)] in ['0'..'9'] then
+  begin
+    if N > High(QWord) shr 20 then
+      CmdError('invalid ' + Name + ' size: ' + A);
+    N := N * 1024 * 1024;
+  end;
+  if N > QWord(High(Int64)) then
+    CmdError('invalid ' + Name + ' size: ' + A);
+end;
+
 procedure TOsrepCli.ParseArgs(const Args: array of string);
 var
   I: Integer;
@@ -1144,17 +1165,12 @@ begin
     end
     else if Copy(A, 1, 9) = '--window=' then
     begin
-      Rest := Copy(A, 10, MaxInt);
-      if (Rest = '') or not ParseSize(Rest, N) or (N = 0) then
-        CmdError('invalid --window size: ' + A);
-      if (Rest[Length(Rest)] >= '0') and (Rest[Length(Rest)] <= '9') then
-        if N > High(QWord) shr 20 then
-          CmdError('invalid --window size: ' + A)
-        else
-          N := N * 1024 * 1024;
-      if N > QWord(High(Int64)) then
-        CmdError('invalid --window size: ' + A);
-      WindowArg := N;
+      ParseMegabytes('--window', A, WindowArg);
+      EncOptionsUsed := True;
+    end
+    else if Copy(A, 1, 15) = '--max-distance=' then
+    begin
+      ParseMegabytes('--max-distance', A, EncOptions.MaxDistance);
       EncOptionsUsed := True;
     end
     else if Copy(A, 1, 7) = '--temp=' then
@@ -1242,6 +1258,8 @@ begin
   { the patches of -m7 are stored by block and compress better in few }
   if (EncOptions.Method = 7) and not BlockGiven then
     EncOptions.BlockSize := OsrepNearBlockSize;
+  if (EncOptions.MaxDistance > 0) and not (EncOptions.Method in [6, 7]) then
+    CmdError('--max-distance goes with -m6 or -m7');
   if (WindowArg > 0) and (Backend <> 'xz') and (Backend <> 'zstd') then
     CmdError('--window goes with --for=xz or --for=zstd');
   if Backend <> '' then

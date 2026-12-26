@@ -78,7 +78,8 @@ done
 
 echo "== streaming finder: tiny buffers and stdin give the same archive =="
 for name in text versions mixed; do
-  for opt in "-l64" "-l128 --align=1" "--for=xz --window=64kb" "--for=zpaq"; do
+  for opt in "-l64" "-l128 --align=1" "--for=xz --window=64kb" "--for=zpaq" \
+             "-l64 --max-distance=40kb"; do
     tag="$name${opt// /}"
     # shellcheck disable=SC2086
     "$NAT/osrep" -m6 $opt "$CORPUS/$name.bin" "$TMP/$tag.a.osr" || fail "native $tag"
@@ -101,7 +102,7 @@ echo "== the finder's pieces and threads do not change the archive =="
 # positions grow from their smallest size
 for name in zeros text versions mixed random; do
   for opt in "-l32" "-l64" "-l128 --align=1" "--for=xz --window=64kb" \
-             "--for=zpaq"; do
+             "--for=zpaq" "-l32 --max-distance=5000b"; do
     tag="$name${opt// /}"
     # shellcheck disable=SC2086
     "$REF/osrep" -m6 $opt "$CORPUS/$name.bin" "$TMP/$tag.r.osr" || fail "reference $tag"
@@ -157,12 +158,17 @@ for t in "0:" "0:--for=xz" "2:--for=xz --window=1mb" "2:--for=xz --window=3000kb
   "$NAT/osrep" -d "$TMP/two.osr" - | cmp - "$TMP/two.bin" || fail "${t#*:} round trip"
 done
 for o in "--for=lzma" "--window=64mb" "--for=zpaq --window=64mb" "-m3 --for=xz" \
-         "--for=xz -l16" "--for=xz --window=0"; do
+         "--for=xz -l16" "--for=xz --window=0" "--max-distance=0" \
+         "--max-distance=" "--max-distance=x" "-m3 --max-distance=1" \
+         "-dup --max-distance=1" "-d --max-distance=1"; do
   rc=0
   # shellcheck disable=SC2086
   "$NAT/osrep" $o "$TMP/two.bin" "$TMP/two.osr" 2>/dev/null || rc=$?
   [ "$rc" -eq 2 ] || fail "$o: rc=$rc"
 done
+
+echo "== --max-distance: no match from further back =="
+python3 "$ROOT/tests/max_distance.py" "$TMP" "$NAT/osrep" "$REF/osrep" || fail "max_distance.py"
 
 echo "== --for: the newest and the longest repeat keep their own starts =="
 # with -Co, a source after its destination stops the encoder

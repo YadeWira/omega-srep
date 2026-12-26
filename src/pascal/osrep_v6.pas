@@ -100,6 +100,12 @@ function OsrepV6DecodeStream(Src, Dst: TStream; DstLen: QWord;
   fails }
 function OsrepV6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
 
+{ The memory OsrepV6DecodeStream needs for a stream: a MaxMem of this is
+  enough.  Mem = 0: not known before decoding, for matches from block to block,
+  which OSREP does not write.  It reads the stream but not its literals; its
+  position does not change, also if it fails.  Since 1.3.1. }
+function OsrepV6DecodeStreamMem(Src: TStream; out Mem: QWord): LongInt;
+
 function OsrepV6ErrorText(Code: LongInt): string;
 { the message of the last error of this unit on this thread ('' after a
   success) }
@@ -359,7 +365,7 @@ begin
 end;
 
 function ReadStream(Src, Dst: TStream; DstLen, MaxMem: QWord;
-  out OrigLen: QWord): LongInt;
+  out OrigLen: QWord; Mem: PQWord = nil): LongInt;
 var
   S: TOsrepSource;
   O: TOsrepReadBack;
@@ -392,6 +398,8 @@ begin
         Exit(Fail(OSREP_M6_E_VERSION,
           'a v7 or v8 stream (-m6, -m7): osrep_m6 reads them'));
       OrigLen := Info.OutputSize;
+      if Mem <> nil then
+        Mem^ := R.ReadBackMemoryV6;
       if Dst <> nil then
       begin
         if DstLen <> OrigLen then
@@ -439,6 +447,16 @@ end;
 function OsrepV6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
 begin
   Result := ReadStream(Src, nil, 0, 0, OrigLen);
+end;
+
+function OsrepV6DecodeStreamMem(Src: TStream; out Mem: QWord): LongInt;
+var
+  Orig: QWord;
+begin
+  Mem := 0;
+  Result := ReadStream(Src, nil, 0, 0, Orig, @Mem);
+  if Result <> OSREP_M6_OK then
+    Mem := 0;
 end;
 
 function OsrepV6ErrorText(Code: LongInt): string;

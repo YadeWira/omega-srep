@@ -77,6 +77,12 @@ begin
   Result := OsrepV6DecodeStream(A, B, Len, MaxMem);
 end;
 
+function StreamMem(A: TStream; out Mem: QWord; out Exact: Boolean): LongInt;
+begin
+  Result := OsrepV6DecodeStreamMem(A, Mem);
+  Exact := True;
+end;
+
 function OtherSize(A: TStream; out Len: QWord): LongInt;
 begin
   Result := OsrepM6OrigSizeStream(A, Len);
@@ -298,6 +304,43 @@ begin
   StreamErrors(S, D, '-m1');
 end;
 
+{ a damaged list of chunks is damage, not another size }
+procedure DupListTest;
+var
+  P: TOsrepV6Params;
+  Src, S, T, D: TBytes;
+  A: TMemoryStream;
+  R, I, N: LongInt;
+  Size, Mem: QWord;
+begin
+  Src := MakeInput(3, 400000, 5);
+  Move(Src[0], Src[200000], 200000);
+  OsrepV6ParamsDefault(P, 3);
+  P.Dup := True;
+  S := Encode(Src, P, R);
+  Check(R = OSREP_M6_OK, 'dup list: encode');
+  { the footer has the size of the list, which is just before it }
+  N := S[Length(S) - 12] + S[Length(S) - 11] shl 8;
+  Check((N > 28) and (N < 5000), 'dup list: size');
+  SetLength(D, Length(Src));
+  for I := Length(S) - 36 - N to Length(S) - 37 do
+  begin
+    T := Copy(S);
+    T[I] := T[I] xor 1;
+    Check(OsrepV6Decode(@T[0], Length(T), @D[0], Length(D)) = OSREP_M6_E_DATA,
+      Format('dup list: byte %d', [I]));
+    Check(OsrepV6OrigSize(@T[0], Length(T), Size) = OSREP_M6_E_DATA,
+      Format('dup list: size, byte %d', [I]));
+  end;
+  A := TMemoryStream.Create;
+  A.WriteBuffer(T[0], Length(T));
+  A.Position := 0;
+  Check((OsrepV6DecodeStreamMem(A, Mem) = OSREP_M6_E_DATA) and (Mem = 0) and
+    (A.Position = 0), 'dup list: memory');
+  A.Free;
+  Check(OsrepV6DecodeStreamMem(nil, Mem) = OSREP_M6_E_ARG, 'memory of nil');
+end;
+
 procedure SelfTest;
 const
   Sizes: array[0..8] of Integer = (0, 1, 5, 127, 4096, 4097, 70000, 300001,
@@ -468,6 +511,7 @@ begin
     W[I].Free;
   end;
 
+  DupListTest;
   StreamTest;
   HookTest;
 end;
@@ -506,6 +550,7 @@ begin
     DecodeFiles(ParamStr(2), ParamStr(3), StrToQWord(ParamStr(4)))
   else if (ParamCount = 3) and (ParamStr(1) = 'dec') then
   begin
+    ForeignStreams := True;
     S := Decode(LoadFile(ParamStr(2)), R);
     if R = OSREP_M6_OK then
       SaveFile(ParamStr(3), S);
@@ -516,8 +561,7 @@ begin
     Halt(2);
   end;
   if R <> OSREP_M6_OK then
-  begin
     WriteLn(StdErr, OsrepV6ErrorText(R), ': ', OsrepV6LastError);
+  if (R <> OSREP_M6_OK) or (Fails > 0) then
     Halt(1);
-  end;
 end.

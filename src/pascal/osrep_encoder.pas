@@ -39,6 +39,9 @@ type
     LrShortAlign: LongWord;
     LrRep: LongWord;
     LrWindow: QWord;
+    { -m6, -m7: no match has its source further back than this, in bytes
+      (--max-distance; 0 = no limit), so a reader needs to keep no more }
+    MaxDistance: QWord;
     { nil, or a counter the encoder raises as it works, written by the
       calling thread only (for a progress display; no effect on the
       archive).  It counts input bytes once per pass: -m0..-m5 make one
@@ -175,6 +178,7 @@ type
   TLrParams = record
     N: QWord;
     BufCap: QWord;
+    MaxDist: QWord;
     Mem: PByte;
     Read: TLrReadFn;
     Emit: TLrEmitFn;
@@ -251,6 +255,7 @@ end;
 type
   TLrExtra = record
     ShortMin, ShortAlign, RepMin: LongWord;
+    MaxDist: QWord;
   end;
 
 { lr_cheap of osrep_lr.c }
@@ -374,6 +379,8 @@ begin
         if B[2 * W] <> Tag then
           Continue;
         P := QWord(B[2 * W + 1] - 1) * Step;
+        if (Ex.MaxDist > 0) and (P < Q) and (Q - P > Ex.MaxDist) then
+          Continue;
         if (P >= Q) or (CompareByte(D[P], D[Q], Win) <> 0) then
           Continue;
         Fl := Win;
@@ -562,6 +569,7 @@ begin
   Result.LrShortAlign := 1;
   Result.LrRep := 0;
   Result.LrWindow := 0;
+  Result.MaxDistance := 0;
   Result.Progress := nil;
 end;
 
@@ -1687,6 +1695,7 @@ begin
   Params.ShortMin := Opt.LrShort;
   Params.ShortAlign := Opt.LrShortAlign;
   Params.RepMin := Opt.LrRep;
+  Params.MaxDist := Opt.MaxDistance;
   Params.TBits := TBits;
   if InStream is TCustomMemoryStream then
     Params.Mem := PByte(TCustomMemoryStream(InStream).Memory)
@@ -1799,6 +1808,7 @@ begin
   Ex.ShortMin := Opt.LrShort;
   Ex.ShortAlign := Opt.LrShortAlign;
   Ex.RepMin := Opt.LrRep;
+  Ex.MaxDist := Opt.MaxDistance;
   OsrepLrFind(@All[0], InSize, MinLen, Win, Step, Opt.Align, Ex, @Table[0],
     TBits, @Filter[0], FBits, Coll);
   if Progress <> nil then

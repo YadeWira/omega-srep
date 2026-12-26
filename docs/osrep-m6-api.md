@@ -1,7 +1,7 @@
 # API embebible de `-m6` (`osrep_m6.pas`)
 
 **Desde 0.0.16 (2026-11-26).** Para programas que llevan OSREP adentro, como
-PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 1.3.0. Desde la 1.0.0 la
+PArc (reemplazo de su etapa `srep`, GPL). Este documento describe la 1.3.1. Desde la 1.0.0 la
 interfaz es estable en toda la serie 1.x (README, *Stability*).
 Es `-m6` (formato `.osr` v7, congelado) de memoria a memoria, en una unidad Pascal con los fuentes en C
 que se pueden copiar a otro repo, como `src/orep`. No reemplaza a
@@ -151,6 +151,33 @@ R := OsrepM6DecodeStream(Src, Dst, Orig, MaxMem);   { MaxMem = 0: sin límite }
 - `Orig` se comprueba igual que en memoria (`OSREP_M6_E_DST`), y valen el
   progreso, la cancelación y los demás códigos.
 - Si falla, `Dst` puede tener parte de la salida.
+
+## Cuánta memoria hace falta, y límite de distancia (1.3.1)
+
+```pascal
+var Info: TOsrepM6Info;
+
+R := OsrepM6Info(Stream, StreamLen, Info);       { en memoria }
+R := OsrepM6InfoStream(Src, Info);               { de un TStream: no lo mueve }
+R := OsrepV6DecodeStreamMem(Src, Mem);           { v6: solo la memoria }
+```
+
+- `Info.DecodeStreamMem` es lo que necesita `OsrepM6DecodeStream`, e
+  `Info.DecodeMem` lo que necesita `OsrepM6Decode` además de los dos buffers.
+  Con `MaxMem` igual a esa cifra, `DecodeStream` no da `OSREP_M6_E_MEM`.
+- También trae el tamaño original, los bloques, el bloque más grande y la
+  distancia más larga (`MaxDistance`). En v8 son los límites declarados; en
+  v7 se calculan recorriendo la tabla.
+- **`Info.Version` dice si `OsrepM7Encode` escribió v8 o tuvo que escribir v7.**
+- En v6, `Mem` = 0 es «no se sabe antes de descomprimir»: matches de un bloque a
+  otro, que OSREP no escribe (sí Omega SREP).
+- **`TOsrepM6Params.MaxDistance`** (`--max-distance`; 0 = sin límite): ninguna
+  repetición viene de más atrás que esos bytes. Sirve si tu lector guarda solo
+  el final de la salida. No baja la memoria de `OsrepM6DecodeStream`, que la relee
+  de `Dst`, ni la de comprimir. **Es un campo nuevo del registro:** llénalo con
+  `OsrepM6ParamsDefault` u `OsrepM6ParamsFor`, como siempre.
+- Una lista de trozos de `-dup` dañada da `OSREP_M6_E_DATA`. Hasta la 1.3.0
+  podía dar `OSREP_M6_E_DST`, u `OsrepV6OrigSize` un tamaño falso.
 
 ## Progreso y cancelación (0.2.1)
 

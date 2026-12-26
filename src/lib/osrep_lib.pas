@@ -42,7 +42,8 @@ type
     align: LongInt;
     backend: LongInt;
     window_mb: LongWord;
-    reserved: array[0..4] of LongWord;
+    max_distance_mb: LongWord;
+    reserved: array[0..3] of LongWord;
   end;
   {$packrecords default}
   POsrepCOptions = ^TOsrepCOptions;
@@ -178,6 +179,7 @@ begin
   Result.Align := LongWord(p^.align);
   Result.Backend := p^.backend;
   Result.WindowMB := p^.window_mb;
+  Result.MaxDistanceMB := p^.max_distance_mb;
 end;
 
 procedure osrep_options_default(o: POsrepCOptions); cdecl;

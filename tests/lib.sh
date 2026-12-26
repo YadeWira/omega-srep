@@ -162,6 +162,26 @@ for name in text mixed zeros far; do
   done
 done
 
+echo "== max_distance_mb == --max-distance, methods 6 and 7 =="
+python3 - "$TMP/dist.bin" <<'PY'
+import random, sys
+r = random.Random(4); a = r.randbytes(300000)
+open(sys.argv[1], 'wb').write(a + a + r.randbytes(1500000) + a)
+PY
+for m in 6 7; do
+  "$CLI" -m$m "$TMP/dist.bin" "$TMP/far.osr" || fail "-m$m"
+  "$CLI" -m$m --max-distance=1 "$TMP/dist.bin" "$TMP/cli6.osr" || fail "-m$m --max-distance"
+  "$TMP/test_lib" --emit-m$m 0 0 1 "$TMP/dist.bin" "$TMP/lib6.osr" 0 0 1 || fail "library max_distance_mb $m"
+  cmp "$TMP/cli6.osr" "$TMP/lib6.osr" || fail "max_distance_mb differs: -m$m"
+  "$CLI" -d "$TMP/lib6.osr" - | cmp - "$TMP/dist.bin" || fail "max_distance_mb round trip: -m$m"
+  # one of the two repeats is too far
+  python3 - "$TMP/far.osr" "$TMP/cli6.osr" <<'PY' || fail "sizes with --max-distance: -m$m"
+import os, sys
+a, b = map(os.path.getsize, sys.argv[1:])
+sys.exit(not 290000 < b - a < 310000)
+PY
+done
+
 echo "== the library reads v7 (-m6, the CLI default) =="
 for name in text mixed zeros tiny; do
   f="$CORPUS/$name.bin"

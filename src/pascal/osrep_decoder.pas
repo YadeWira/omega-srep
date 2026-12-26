@@ -100,6 +100,7 @@ type
     procedure ParseStreamRecords(const BH: TBlockHeader; const Payload: TBytes;
       BlockStart: QWord; var Pending: TMatchHeap);
     procedure VerifyBlocks;
+    procedure StartMemory(Back: Boolean);
   public
     constructor Create(const AFileName: string);
     constructor CreateFromStream(AStream: TStream; AOwnsStream: Boolean = False);
@@ -108,6 +109,16 @@ type
     { v7 and v8: the largest origsize and patch_bytes, from the limits of the
       archive or, without them, from the block headers }
     procedure LargestBlock(out Orig, Patches: QWord);
+    { v7 and v8, after LargestBlock: the longest distance of a match, declared
+      or from the table }
+    function LongestDistance: QWord;
+    { what DecodeToStream takes, and checks against MemLimit, when it reads
+      repeats back from the output: v7 and v8, for those largest sizes }
+    function ReadBackMemory(Orig, Patches: QWord): QWord;
+    { the same for v6: it reads the records of every block.  0 = not known
+      before decoding: matches from block to block, which OSREP does not
+      write }
+    function ReadBackMemoryV6: QWord;
     procedure Verify;
     procedure DecodeToStream(OutStream: TStream);
     procedure DecodeToBytes(out Data: TBytes);
@@ -1093,7 +1104,7 @@ begin
     end;
   FreeBucket := 0;
   if Back <> nil then
-    CheckMem(MaxOrig + MaxPat + TOsrepReadBack.MemoryUse + (1 shl 20))
+    CheckMem(ReadBackMemory(MaxOrig, MaxPat))
   else if (FMemLimit > 0) and (Target = nil) then
     CheckMem(V7PeakMemory);
 
@@ -1368,14 +1379,10 @@ begin
   ReadExact(FStream, Meta[0], Length(Meta), 'dup meta');
 end;
 
-procedure TArchiveReader.ValidateMeta;
+procedure CheckMeta(const Meta: TBytes);
 var
-  Meta: TBytes;
   Stored, Calculated: LongWord;
 begin
-  if (FHeader.Flags and 1) = 0 then
-    Exit;
-  ReadMeta(Meta);
   if GetU32LE(Meta, 0) <> OsrepMagicMeta then
     DataError('dup meta magic is not DUPR');
   if GetU32LE(Meta, 4) <> 1 then
@@ -1384,6 +1391,16 @@ begin
   Calculated := Crc32C(Meta, 0, Length(Meta) - 4);
   if Stored <> Calculated then
     DataError('dup meta CRC mismatch');
+end;
+
+procedure TArchiveReader.ValidateMeta;
+var
+  Meta: TBytes;
+begin
+  if (FHeader.Flags and 1) = 0 then
+    Exit;
+  ReadMeta(Meta);
+  CheckMeta(Meta);
 end;
 
 procedure AppendChunk(var Dest: TBytes; const Src: TBytes;
@@ -1410,10 +1427,7 @@ begin
   ReadMeta(Meta);
   if Length(Meta) < 24 + 4 then
     DataError('dup meta is too short');
-  if GetU32LE(Meta, 0) <> OsrepMagicMeta then
-    DataError('dup meta magic is not DUPR');
-  if GetU32LE(Meta, 4) <> 1 then
-    DataError('unsupported dup meta version');
+  CheckMeta(Meta);   { its CRC too: damage must not change the size }
   ChunkCount := GetU64LE(Meta, 8);
   UniqueCount := GetU64LE(Meta, 16);
   Pos := 24;
@@ -2628,6 +2642,56 @@ begin
   end;
 end;
 
+function TArchiveReader.LongestDistance: QWord;
+var
+  It: TV7Matches;
+begin
+  if FHasLimits then
+  begin
+    Result := FMaxDist;
+    if Result > FHeader.OriginalSize then
+      Result := FHeader.OriginalSize;
+    Exit;
+  end;
+  Result := 0;
+  It := TV7Matches.Create(FStream, FColStart, FMatchCount,
+    FHeader.OriginalSize);
+  try
+    while It.Valid do
+    begin
+      if It.Dst - It.Src > Result then
+        Result := It.Dst - It.Src;
+      It.Next;
+    end;
+  finally
+    It.Free;
+  end;
+end;
+
+function TArchiveReader.ReadBackMemory(Orig, Patches: QWord): QWord;
+begin
+  Result := Orig + Patches + TOsrepReadBack.MemoryUse + (1 shl 20);
+end;
+
+function TArchiveReader.ReadBackMemoryV6: QWord;
+var
+  Limit: QWord;
+begin
+  LoadHeaderFooter;
+  CheckDigestType;
+  Limit := FMemLimit;
+  FMemLimit := 0;
+  try
+    StartMemory(True);
+    if ScanBlockLocality then
+      Result := FMemBase + FLocalPeak
+    else
+      Result := 0;
+  finally
+    FMemLimit := Limit;
+  end;
+end;
+
 procedure TArchiveReader.ReadInfo(out Info: TArchiveInfo);
 begin
   LoadHeaderFooter;
@@ -2663,9 +2727,18 @@ begin
       'more than the limit (-M) of %d', [Need, FMemLimit]));
 end;
 
-procedure TArchiveReader.DecodeToStream(OutStream: TStream);
+{ v6: what is held besides the blocks }
+procedure TArchiveReader.StartMemory(Back: Boolean);
 const
   MemSmall = 1 shl 18;   { buffers and objects }
+begin
+  FMemBase := MemSmall;
+  { the list three times while it is checked, its lengths and positions }
+  if Back and ((FHeader.Flags and 1) <> 0) then
+    Inc(FMemBase, QWord(FFooter.MetaSize) * 5 + TOsrepReadBack.MemoryUse);
+end;
+
+procedure TArchiveReader.DecodeToStream(OutStream: TStream);
 var
   Body, Dummy, Meta: TBytes;
   BodyFile: TStream;
@@ -2680,7 +2753,7 @@ begin
     DecodeV7(OutStream, Dummy);
     Exit;
   end;
-  FMemBase := MemSmall;
+  StartMemory(False);
   AllLocal := ScanBlockLocality;
   if (FHeader.Flags and 1) = 0 then
   begin
@@ -2693,8 +2766,7 @@ begin
 
   if OutStream is TOsrepReadBack then
   begin
-    { the list three times while it is checked, its lengths and positions }
-    Inc(FMemBase, QWord(FFooter.MetaSize) * 5 + TOsrepReadBack.MemoryUse);
+    StartMemory(True);
     CheckMem(FMemBase);
     ReadMeta(Meta);
     Total := DupOutputSize;   { it checks the whole list }

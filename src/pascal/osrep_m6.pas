@@ -87,6 +87,11 @@ type
     ShortAlign: LongWord;
     RepLen: LongWord;
     Window: QWord;
+    { Since 1.3.1; 0 = no limit, as OsrepM6ParamsDefault and
+      OsrepM6ParamsFor leave it.  No repeat is taken from further back than
+      this, in bytes, so a reader that keeps the end of its output needs no
+      more of it.  For OsrepM6Encode and OsrepM7Encode. }
+    MaxDistance: QWord;
   end;
 
   { what compresses the stream afterwards (--for in the command line) }
@@ -161,6 +166,27 @@ function OsrepM6DecodeStream(Src, Dst: TStream; DstLen: QWord;
   fails: OSREP_M6_E_VERSION, then OsrepV6OrigSizeStream }
 function OsrepM6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
 
+type
+  { what a stream declares, and what it takes to decode it }
+  TOsrepM6Info = record
+    Version: LongInt;        { 7, or 8 for a stream of -m7.  OsrepM7Encode may
+                               have written a v7 one: this tells }
+    BlockCount: LongWord;
+    OrigSize: QWord;
+    { the largest block, the largest patch area (0 in v7) and the longest
+      distance of a match.  v8 declares them (they may be a little more than
+      the real ones); in v7 they are worked out from the whole stream }
+    MaxBlock, MaxPatches, MaxDistance: QWord;
+    DecodeMem: QWord;        { OsrepM6Decode, as OsrepM6DecMemOf }
+    DecodeStreamMem: QWord;  { OsrepM6DecodeStream: a MaxMem of this is enough }
+  end;
+
+{ Reads the header, the match table and, in v7, the block headers: no data.
+  The position of a stream does not change, also if it fails.  Since 1.3.1. }
+function OsrepM6Info(Src: PByte; SrcLen: QWord;
+  out Info: TOsrepM6Info): LongInt;
+function OsrepM6InfoStream(Src: TStream; out Info: TOsrepM6Info): LongInt;
+
 function OsrepM6ErrorText(Code: LongInt): string;
 { the message of the last error on this thread ('' after a success) }
 function OsrepM6LastError: string;
@@ -169,6 +195,9 @@ implementation
 
 uses
   SysUtils, osrep_format, osrep_encoder, osrep_near, osrep_decoder;
+
+type
+  POsrepM6Info = ^TOsrepM6Info;
 
 threadvar
   LastErr: string;
@@ -184,6 +213,7 @@ begin
   P.ShortAlign := 1;
   P.RepLen := 0;
   P.Window := 0;
+  P.MaxDistance := 0;
 end;
 
 procedure OsrepM6ParamsFor(out P: TOsrepM6Params; Backend: TOsrepM6Backend);
@@ -462,6 +492,7 @@ begin
       Opt.LrShortAlign := P.ShortAlign;
       Opt.LrRep := P.RepLen;
       Opt.LrWindow := P.Window;
+      Opt.MaxDistance := P.MaxDistance;
       Opt.BlockSize := P.BlockSize;
       Opt.Stride := 1;
       Opt.Threads := P.Threads;
@@ -560,13 +591,34 @@ begin
   end;
 end;
 
+procedure FillInfo(R: TArchiveReader; out Info: TOsrepM6Info);
+begin
+  R.LargestBlock(Info.MaxBlock, Info.MaxPatches);
+  Info.Version := R.Header.Version;
+  Info.BlockCount := R.Header.BlockCount;
+  Info.OrigSize := R.Header.OriginalSize;
+  Info.MaxDistance := R.LongestDistance;
+  Info.DecodeMem := OsrepM6DecMem(False) + Info.MaxPatches;
+  if R.Header.HashSize > 0 then
+    Inc(Info.DecodeMem, Info.MaxBlock);
+  Info.DecodeStreamMem := R.ReadBackMemory(Info.MaxBlock, Info.MaxPatches);
+end;
+
 function OsrepM6DecMemOf(Src: PByte; SrcLen: QWord; out Mem: QWord): LongInt;
+var
+  Info: TOsrepM6Info;
+begin
+  Result := OsrepM6Info(Src, SrcLen, Info);
+  Mem := Info.DecodeMem;
+end;
+
+function OsrepM6Info(Src: PByte; SrcLen: QWord;
+  out Info: TOsrepM6Info): LongInt;
 var
   S: TOsrepPtrStream;
   R: TArchiveReader;
-  Orig, Patches: QWord;
 begin
-  Mem := 0;
+  Info := Default(TOsrepM6Info);
   LastErr := '';
   S := nil;
   R := nil;
@@ -580,10 +632,7 @@ begin
         LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
         Exit(OSREP_M6_E_VERSION);
       end;
-      R.LargestBlock(Orig, Patches);
-      Mem := OsrepM6DecMem(False) + Patches;
-      if R.Header.HashSize > 0 then
-        Inc(Mem, Orig);
+      FillInfo(R, Info);
       Result := OSREP_M6_OK;
     except
       on E: Exception do
@@ -635,12 +684,12 @@ begin
 end;
 
 function ReadStream(Src, Dst: TStream; DstLen, MaxMem: QWord;
-  out OrigLen: QWord): LongInt;
+  out OrigLen: QWord; Info: POsrepM6Info = nil): LongInt;
 var
   S: TOsrepSource;
   O: TOsrepReadBack;
   R: TArchiveReader;
-  Info: TArchiveInfo;
+  Head: TArchiveInfo;
 begin
   OrigLen := 0;
   LastErr := '';
@@ -663,13 +712,15 @@ begin
       S := TOsrepSource.Create(Src);
       R := TArchiveReader.CreateFromStream(S, False);
       R.MemLimit := MaxMem;
-      R.ReadInfo(Info);
+      R.ReadInfo(Head);
       if not (R.Header.Version in [OsrepVersionV7, OsrepVersionV8]) then
       begin
         LastErr := 'a v6 stream: this unit reads v7 and v8 (-m6, -m7) only';
         Exit(OSREP_M6_E_VERSION);
       end;
       OrigLen := R.Header.OriginalSize;
+      if Info <> nil then
+        FillInfo(R, Info^);
       if Dst <> nil then
       begin
         if DstLen <> OrigLen then
@@ -720,6 +771,16 @@ end;
 function OsrepM6OrigSizeStream(Src: TStream; out OrigLen: QWord): LongInt;
 begin
   Result := ReadStream(Src, nil, 0, 0, OrigLen);
+end;
+
+function OsrepM6InfoStream(Src: TStream; out Info: TOsrepM6Info): LongInt;
+var
+  Orig: QWord;
+begin
+  Info := Default(TOsrepM6Info);
+  Result := ReadStream(Src, nil, 0, 0, Orig, @Info);
+  if Result <> OSREP_M6_OK then
+    Info := Default(TOsrepM6Info);
 end;
 
 function OsrepM6ErrorText(Code: LongInt): string;

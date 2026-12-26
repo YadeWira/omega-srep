@@ -1,6 +1,7 @@
 { Shared by osrep_m6_test and osrep_v6_test: the stream-to-stream decoder
-  against the one in memory.  Before it: StreamDecode and StreamSize, which
-  call the unit under test, and Check. }
+  against the one in memory.  Before it: StreamDecode, StreamSize
+  and StreamMem (Exact: not a bound), which call the unit under test, and
+  Check. }
 
 type
   { fails after some bytes, as a full or a failing disk }
@@ -20,6 +21,8 @@ type
 var
   NoStreamCheck: Boolean = False;   { the hooks count the calls }
   StreamRounds: LongInt = 0;
+  { v6 archives not made by OSREP: their memory may not be known (0) }
+  ForeignStreams: Boolean = False;
 
 function TPipe.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
 begin
@@ -79,7 +82,8 @@ procedure StreamCheck(const S, D: TBytes; Orig: QWord; R: LongInt);
 var
   A, B: TFlaky;
   Q: LongInt;
-  Size: QWord;
+  Size, Mem: QWord;
+  Exact: Boolean;
 begin
   if NoStreamCheck then
     Exit;
@@ -105,6 +109,22 @@ begin
       (CompareByte(B.Memory^, 'out:', 4) = 0) and ((Orig = 0) or
       (CompareByte((PByte(B.Memory) + 4)^, D[0], Orig) = 0)),
       'stream decode: other bytes');
+  { the memory it says is enough, and a byte less is not }
+  if R = OSREP_M6_OK then
+  begin
+    A.Position := 4;
+    B.Position := 4;
+    Check((StreamMem(A, Mem, Exact) = OSREP_M6_OK) and
+      ((Mem > 0) or ForeignStreams) and (A.Position = 4),
+      'memory of a stream');
+    if Mem = 0 then
+      Exact := False;
+    if Exact then
+      Check((StreamDecode(A, B, Orig, Mem - 1) = OSREP_M6_E_MEM) and
+        (B.Position = 4), 'a byte less than the memory it says');
+    A.Position := 4;
+    Check(StreamDecode(A, B, Orig, Mem) = OSREP_M6_OK, 'the memory it says');
+  end;
   A.Free;
   B.Free;
 end;
