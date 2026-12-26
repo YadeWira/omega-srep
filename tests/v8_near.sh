@@ -56,4 +56,14 @@ bash tests/gen_corpus.sh "$W/fx" > "$W/g.log" 2>&1 || { tail "$W/g.log"; echo FA
 python3 tests/fixtures/v8/inputs.py "$W/fx" || { echo FAIL; exit 1; }
 fpc -Mobjfpc -O2 -Sh -dOSREP_NO_NATIVE -Fusrc/pascal -FU"$W/r" -FE"$W/r" src/pascal/osrep.lpr > "$W/r.log" 2>&1 || { tail "$W/r.log"; exit 1; }
 python3 tests/v8_fixtures.py check "$W/fx" "$W/c/osrep" "$W/r/osrep" || { echo FAIL; exit 1; }
+n=0
+for v in 7 8; do
+  while read -r sha f; do
+    for e in c r; do
+      "$W/$e/osrep" -d "tests/fixtures/v$v/$f" - > "$W/out" && echo "$sha  $W/out" | sha256sum -c --quiet || { echo "FAIL: $f"; exit 1; }
+    done
+    n=$((n + 1))
+  done < "tests/fixtures/v$v/outputs.sha256"
+done
+[ "$n" = 13 ] || { echo "FAIL: $n outputs"; exit 1; }
 echo "v8_near: OK"

@@ -4,6 +4,7 @@
 reader must decode them to the same bytes. `tests/v8_near.sh` checks it. Do not
 make them again; new cases may be added.
 
+`outputs.sha256` has the sha256 of what each archive decodes to.
 `manifest.tsv` is `sha256 <TAB> id <TAB> input <TAB> args`. Written by the 1.2.0
 encoder with `--seed=7`, except `tiny-m7-section`: it is `tiny-m7-l32` with
 one more extension section, not critical and of an unknown type (`v8_fixtures.py

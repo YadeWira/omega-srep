@@ -6,7 +6,8 @@ the long-range method and the default of the command line. `-d`, `--verify`,
 writes v8 (`format-v8.md`) and the other methods v6 (`format-v6.md`).
 
 Every later reader must decode the archives in `tests/fixtures/v7/` to the
-same bytes (their sha256 are in its `manifest.tsv`). An incompatible change
+same bytes: `outputs.sha256` there has the sha256 of each decoded output, and
+`manifest.tsv` that of each archive. An incompatible change
 takes another version number and another magic. What the encoder chooses (last
 sections) may change without touching the format.
 

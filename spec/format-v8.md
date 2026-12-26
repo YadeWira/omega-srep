@@ -5,7 +5,8 @@
 it.
 
 Every later reader must decode the archives in `tests/fixtures/v8/` to the
-same bytes (their sha256 are in its `manifest.tsv`). An incompatible change
+same bytes: `outputs.sha256` there has the sha256 of each decoded output, and
+`manifest.tsv` that of each archive. An incompatible change
 takes a critical extension section, or another version number and another
 magic. What the encoder chooses may change without touching the format.
 

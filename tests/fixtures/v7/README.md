@@ -6,6 +6,7 @@ decode them to the same bytes, and their sha256 must not change. They are
 checked by `tests/v7_longrange.sh` ("pinned v7 fixtures") with the native
 and the reference (`-dOSREP_NO_NATIVE`) builds.
 
+`outputs.sha256` has the sha256 of what each archive decodes to.
 `manifest.tsv` is:
 
 ```
