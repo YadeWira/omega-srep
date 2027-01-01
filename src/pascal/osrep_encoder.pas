@@ -665,6 +665,8 @@ begin
     Result := Result * 2;
 end;
 
+{ the hashes wrap modulo 2^32 on purpose, also under -Cr and -Co }
+{$push}{$Q-}{$R-}
 function Hash4(const Data: TBytes; P: SizeInt): LongWord; inline;
 var
   H: LongWord;
@@ -676,6 +678,7 @@ begin
   H := H xor (H shr 15);
   Result := H;
 end;
+{$pop}
 
 procedure AddVarint(var Buf: TByteBuffer; Value: QWord);
 var
@@ -877,6 +880,7 @@ begin
   Result := I;
 end;
 
+{$push}{$Q-}{$R-}
 function Hash8(const Data: TBytes; P: SizeInt): LongWord; inline;
 var
   H: LongWord;
@@ -903,6 +907,7 @@ begin
   H := H xor (H shr 15);
   Result := H;
 end;
+{$pop}
 
 procedure EncodeBlock(const Data: TBytes; const Opt: TEncoderOptions;
   out Records, Literals, Digest: TBytes);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The embeddable -m0 to -m5 API (src/pascal/osrep_v6.pas): its built-in checks
-# (tests/osrep_v6_test.lpr) with the native build, the reference one and one
+# (tests/osrep_v6_test.lpr) with the native build, the reference one and both
 # with run-time checks, and the same streams as the command line both ways.
 set -euo pipefail
 
@@ -8,8 +8,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/osrep-v6api.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 CC=${CC:-cc}
-NAT="$TMP/native" REF="$TMP/reference" CHK="$TMP/checked" CORPUS="$TMP/corpus"
-mkdir -p "$NAT/u" "$REF/u" "$CHK/u" "$CORPUS"
+NAT="$TMP/native" REF="$TMP/reference" CHK="$TMP/checked" RCK="$TMP/refchecked" CORPUS="$TMP/corpus"
+mkdir -p "$NAT/u" "$REF/u" "$CHK/u" "$RCK/u" "$CORPUS"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -45,11 +45,13 @@ T="$ROOT/tests/osrep_v6_test.lpr"
 { build "$NAT" "$ROOT/src/pascal/osrep.lpr" -O2 && build "$NAT" "$T" -O2; } & a=$!
 build "$REF" "$T" -O2 -dOSREP_NO_NATIVE & b=$!
 build "$CHK" "$T" -O1 -Co -Cr -Ct -CR & c=$!
-for p in $a $b $c; do wait "$p" || fail "builds"; done
+# the Pascal hashes are only in this one (-m3 to -m5 failed here up to 1.3.2)
+build "$RCK" "$T" -O1 -Co -Cr -Ct -CR -dOSREP_NO_NATIVE & e=$!
+for p in $a $b $c $e; do wait "$p" || fail "builds"; done
 
 echo "== built-in checks: native, reference, and with overflow, range and stack checks =="
 pids=()
-for b in "$NAT" "$REF" "$CHK"; do
+for b in "$NAT" "$REF" "$CHK" "$RCK"; do
   "$b/osrep_v6_test" self & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || fail "built-in checks"; done

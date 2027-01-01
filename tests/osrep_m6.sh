@@ -59,14 +59,20 @@ done
 
 echo "== built-in checks: native, reference, and with overflow, range and stack checks (-Co -Cr -Ct -CR) =="
 CHK="$TMP/checked"
-mkdir -p "$CHK/u"
+RCK="$TMP/refchecked"
+mkdir -p "$CHK/u" "$RCK/u"
 fpc -Mobjfpc -O1 -Sh -Co -Cr -Ct -CR -Fu"$ROOT/src/pascal" -Fo"$NAT" \
   -FU"$CHK/u" -FE"$CHK" "$ROOT/tests/osrep_m6_test.lpr" >"$TMP/chk.log" 2>&1 || {
   cat "$TMP/chk.log"
   fail "checked fpc"
 }
+fpc -Mobjfpc -O1 -Sh -Co -Cr -Ct -CR -dOSREP_NO_NATIVE -Fu"$ROOT/src/pascal" \
+  -FU"$RCK/u" -FE"$RCK" "$ROOT/tests/osrep_m6_test.lpr" >"$TMP/rck.log" 2>&1 || {
+  cat "$TMP/rck.log"
+  fail "checked reference fpc"
+}
 pids=()
-for b in "$NAT" "$REF" "$CHK"; do
+for b in "$NAT" "$REF" "$CHK" "$RCK"; do
   "$b/osrep_m6_test" self & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || fail "built-in checks"; done
